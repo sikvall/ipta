@@ -24,7 +24,6 @@
 
 #include <sys/types.h>
 #include <sys/socket.h>
-#include <assert.h>
 #include <netdb.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,6 +40,11 @@ int dns_dump_cache(struct ipta_db_info *db)
 	int retval = RETVAL_OK;
 	char *query = NULL;
 
+	if(!is_valid_sql_identifier(db->table)) {
+		fprintf(stderr, "! Invalid DNS table name '%s'.\n", db->table);
+		return RETVAL_ERROR;
+	}
+
 	con = open_db(db);
 	if(!con) {
 		retval = RETVAL_ERROR;
@@ -53,30 +57,36 @@ int dns_dump_cache(struct ipta_db_info *db)
 		goto clean_exit;
 	}
 
-	sprintf(query,
-		"SELECT INET_NTOA(ip),host FROM %s ORDER BY ip;",
-		db->table);
+	snprintf(query, QUERY_STRING_SIZE,
+		 "SELECT INET_NTOA(ip),host FROM `%s` ORDER BY ip;",
+		 db->table);
 	if(mysql_query(con, query)) {
 		fprintf(stderr, "! Error: %s\n", mysql_error(con));
+		retval = RETVAL_ERROR;
 		goto clean_exit;
 	}
 	result = mysql_store_result(con);
+	if(!result) {
+		fprintf(stderr, "! Error retrieving result: %s\n", mysql_error(con));
+		retval = RETVAL_ERROR;
+		goto clean_exit;
+	}
 
 	// Produce output for the results, row by row
-	while((row = mysql_fetch_row(result))) 
-		// Filter out those that are just ip numbers and do not reverse
-		if(strcmp(row[0], row[1]))
+	while((row = mysql_fetch_row(result))) {
+		// Filter out NULLs and entries that are just IP numbers and do not reverse
+		if(row[0] && row[1] && strcmp(row[0], row[1]))
 			printf("%20s    %-50s\n", row[0], row[1]);
+	}
 	mysql_free_result(result);
 	result = NULL;
 
 clean_exit:
-	if(con)
-		mysql_close(con);
 	if(result)
 		mysql_free_result(result);
-	if(query)
-		free(query);
+	if(con)
+		mysql_close(con);
+	free(query);
 
 	return retval;
 }
@@ -85,7 +95,7 @@ clean_exit:
 
 /*****************************************************************************
  * dns_cache_create_table creates a new table and populates it with
- * the necessary parths to be used later as a dns_cache for the ipta
+ * the necessary parts to be used later as a dns_cache for the ipta
  * system
  *****************************************************************************/
 int dns_cache_create_table(struct ipta_db_info *db) 
@@ -93,11 +103,17 @@ int dns_cache_create_table(struct ipta_db_info *db)
 	char *query_string = NULL;
 	MYSQL *con = NULL;
 	int retval = RETVAL_OK;
+
+	if(!is_valid_sql_identifier(db->table)) {
+		fprintf(stderr, "! Invalid DNS table name '%s'.\n", db->table);
+		return RETVAL_ERROR;
+	}
 	
 	query_string = calloc(1, QUERY_STRING_SIZE);
 	if(NULL == query_string) {
 		fprintf(stderr, "! Error, unable to allocate memory. Quitting!\n");
-		exit(RETVAL_ERROR);
+		retval = RETVAL_ERROR;
+		goto clean_exit;
 	}
 	
 	con = open_db(db);
@@ -108,12 +124,12 @@ int dns_cache_create_table(struct ipta_db_info *db)
 	}
 	
 	// Create the query needed to create the database table
-	sprintf(query_string, 
-		"CREATE TABLE %s ("		      \
-		"ip INT(10) UNSIGNED PRIMARY KEY NOT NULL,"	\
-		"host VARCHAR(256) DEFAULT NULL,"		\
-		"ttl TIMESTAMP);",
-		db->table);
+	snprintf(query_string, QUERY_STRING_SIZE,
+		 "CREATE TABLE `%s` ("			      \
+		 "ip INT(10) UNSIGNED PRIMARY KEY NOT NULL,"	\
+		 "host VARCHAR(256) DEFAULT NULL,"		\
+		 "ttl TIMESTAMP DEFAULT CURRENT_TIMESTAMP);",
+		 db->table);
 	
 	// Attempt to create the table
 	if(mysql_query(con, query_string)) {
@@ -146,42 +162,71 @@ clean_exit:
  * Adds a record to the ipta DNS cache system.
  *
  ***********************************************************************/
-int dns_cache_add(struct ipta_db_info *db, char *ip_address, char *hostname) 
+int dns_cache_add(struct ipta_db_info *db, const char *ip_address, const char *hostname) 
 {
 	char *query_string = NULL;
+	char *esc_ip = NULL;
+	char *esc_host = NULL;
+	size_t ip_len, host_len;
 	MYSQL *con = NULL;
-	int retval = 0;
-	
-	query_string = calloc(1,QUERY_STRING_SIZE);
-	if(!query_string) {
-		fprintf(stderr, "! Unable to allocate memory!\n");
-		assert(0);
+	int retval = RETVAL_OK;
+	int written;
+
+	if(!ip_address || !hostname || !is_valid_sql_identifier(db->table)) {
+		fprintf(stderr, "! Invalid arguments to dns_cache_add.\n");
+		return RETVAL_ERROR;
 	}
 	
-	/* Initialize databse object */
-	con = open_db(db);
-	if(con == NULL) {
-		printf("! Unable to initialize MySQL connection.\n");
-		printf("  Error message: %s\n", mysql_error(con));
+	query_string = calloc(1, QUERY_STRING_SIZE);
+	if(!query_string) {
+		fprintf(stderr, "! Unable to allocate memory!\n");
+		retval = RETVAL_ERROR;
+		goto clean_exit;
+	}
+
+	ip_len = strlen(ip_address);
+	host_len = strlen(hostname);
+	esc_ip = malloc(ip_len * 2 + 1);
+	esc_host = malloc(host_len * 2 + 1);
+	if(!esc_ip || !esc_host) {
+		fprintf(stderr, "! Unable to allocate memory!\n");
 		retval = RETVAL_ERROR;
 		goto clean_exit;
 	}
 	
+	/* Initialize database object */
+	con = open_db(db);
+	if(con == NULL) {
+		fprintf(stderr, "! Unable to initialize MySQL connection.\n");
+		retval = RETVAL_ERROR;
+		goto clean_exit;
+	}
+
+	mysql_real_escape_string(con, esc_ip, ip_address, (unsigned long)ip_len);
+	mysql_real_escape_string(con, esc_host, hostname, (unsigned long)host_len);
+	
 	// Attempt to update the key
-	sprintf(query_string, 
-		"REPLACE INTO %s (ip, host, ttl) VALUES ("	\
-		"INET_ATON('%s'), '%s', now());",
-		db->table, ip_address, hostname);
+	written = snprintf(query_string, QUERY_STRING_SIZE,
+			   "REPLACE INTO `%s` (ip, host, ttl) VALUES ("	\
+			   "INET_ATON('%s'), '%s', NOW());",
+			   db->table, esc_ip, esc_host);
+	if(written < 0 || written >= QUERY_STRING_SIZE) {
+		fprintf(stderr, "! Query string too long in dns_cache_add.\n");
+		retval = RETVAL_ERROR;
+		goto clean_exit;
+	}
 	
 	if(mysql_query(con, query_string)) {
 		fprintf(stderr, 
-			"! Unable to perform insertion in to table.\n"	\
+			"! Unable to perform insertion into table.\n"	\
 			"  Error: %s\n", mysql_error(con));
 		retval = RETVAL_ERROR;
 		goto clean_exit;
 	}
 	
 clean_exit:
+	free(esc_ip);
+	free(esc_host);
 	free(query_string);
 	if(con)
 		mysql_close(con);
@@ -198,48 +243,64 @@ clean_exit:
  * DESCRIPTION
  *
  * Takes a db_info object, a pointer to a string containing an IP
- * address on "dotted format notation", a pointer to a hostname which
- * will be overwritten with the name if found and a ttl as a string
- * containing the maximum number of hours old the cache value is okay
- * to use.
+ * address in dotted format notation, a destination buffer and its size
+ * where the hostname will be written if found, and a ttl in hours.
  *
- * The function returns RETVAL_OK if successful and writes the found
- * hostname to the pointer passed to it. If unsuccessful it will
- * return RETVAL_ERROR and the hostname written will be the empty
- * string.
+ * Returns RETVAL_OK if found, RETVAL_WARN if not found, or RETVAL_ERROR
+ * on database/argument error.
  ***********************************************************************/
-int dns_cache_get(struct ipta_db_info *db, char *ip_address, 
-		  char *hostname, char *ttl) 
+int dns_cache_get(struct ipta_db_info *db, const char *ip_address, 
+		  char *hostname, size_t hostname_size, int ttl) 
 {
 	char *query_string = NULL;
+	char *esc_ip = NULL;
+	size_t ip_len;
 	MYSQL *con = NULL;
 	int retval = RETVAL_OK;
 	MYSQL_RES *result = NULL;
 	MYSQL_ROW row = 0;
+	int written;
+
+	if(!hostname || hostname_size == 0) {
+		return RETVAL_ERROR;
+	}
+	hostname[0] = '\0';
+
+	if(!ip_address || !is_valid_sql_identifier(db->table) || ttl < 0) {
+		return RETVAL_ERROR;
+	}
 	
 	// Allocate memory
 	query_string = malloc(QUERY_STRING_SIZE);
-	if(!query_string) {
+	ip_len = strlen(ip_address);
+	esc_ip = malloc(ip_len * 2 + 1);
+	if(!query_string || !esc_ip) {
 		fprintf(stderr, "! Allocation failed!\n");
 		retval = RETVAL_ERROR;
 		goto clean_exit;
 	}
 	
-	// Initialize databse object
+	// Initialize database object
 	con = open_db(db);
 	if(con == NULL) {
-		printf("! Unable to initialize MySQL connection.\n");
-		printf("  Error message: %s\n", mysql_error(con));
-		retval = 20;
+		fprintf(stderr, "! Unable to initialize MySQL connection.\n");
+		retval = RETVAL_ERROR;
 		goto clean_exit;
 	}
+
+	mysql_real_escape_string(con, esc_ip, ip_address, (unsigned long)ip_len);
 	
 	// Attempt to query database
-	sprintf(query_string,
-		"SELECT host FROM %s "			\
-		"WHERE ip=INET_ATON('%s') "		\
-		"AND ttl > NOW() - INTERVAL '%s' HOUR;",
-		db->table, ip_address, ttl);
+	written = snprintf(query_string, QUERY_STRING_SIZE,
+			   "SELECT host FROM `%s` "			\
+			   "WHERE ip=INET_ATON('%s') "			\
+			   "AND ttl > NOW() - INTERVAL %d HOUR;",
+			   db->table, esc_ip, ttl);
+	if(written < 0 || written >= QUERY_STRING_SIZE) {
+		retval = RETVAL_ERROR;
+		goto clean_exit;
+	}
+
 	if(mysql_query(con, query_string)) {
 		fprintf(stderr, 
 			"! Querying database failed.\n"
@@ -249,58 +310,55 @@ int dns_cache_get(struct ipta_db_info *db, char *ip_address,
 	}
 	
 	result = mysql_store_result(con);
+	if(!result) {
+		fprintf(stderr, "! Failed to retrieve result: %s\n", mysql_error(con));
+		retval = RETVAL_ERROR;
+		goto clean_exit;
+	}
+
 	row = mysql_fetch_row(result);
-	if(row)  {
-		strcpy(hostname, row[0]);
+	if(row && row[0]) {
+		snprintf(hostname, hostname_size, "%s", row[0]);
 		retval = RETVAL_OK;
-	} else{
-		strcpy(hostname, "");
+	} else {
+		hostname[0] = '\0';
 		retval = RETVAL_WARN;
 	}
 	
 clean_exit:
-	if(query_string)
-		free(query_string);
+	free(esc_ip);
+	free(query_string);
 	if(result)
 		mysql_free_result(result);
 	if(con)
 		mysql_close(con);
 	
 	return retval;
-	
 }
 
 
 /***********************************************************************
  * Drop any record that has an expired TTL in the database when this
- * function is called. The TTL is set in form of a date. When new
- * records are added they are added with a default TTL determined in
- * ipta.h. Expiry will look up todays date and select all records that
- * have older dates and then remove them.
- *
- * PARAMETERS
- * 
- * struct ipta_db_info *db
- *     Pointer to struct ipta_db_info detailing the database
- *     connection and other parameters needed to identify the table.
- *     Defined in ipta.h
+ * function is called.
  *
  * RETURNS
  *
- * int : The number of selected/deleted rows that was expired from the
- *       database.
- *
+ * RETVAL_OK on success, RETVAL_ERROR on failure.
  ***********************************************************************/
 int dns_cache_prune(struct ipta_db_info *db, int ttl) 
 { 
 	MYSQL *con = NULL;
 	int retval = RETVAL_OK;
 	char *query = NULL;
+
+	if(!is_valid_sql_identifier(db->table) || ttl < 0) {
+		fprintf(stderr, "! Invalid arguments to dns_cache_prune.\n");
+		return RETVAL_ERROR;
+	}
 	
 	con = open_db(db);
 	if(!con) {
-		fprintf(stderr, "! Unable to open database.\n" \
-			"  Error: %s", mysql_error(con));
+		fprintf(stderr, "! Unable to open database.\n");
 		retval = RETVAL_ERROR;
 		goto clean_exit;
 	}
@@ -312,10 +370,10 @@ int dns_cache_prune(struct ipta_db_info *db, int ttl)
 		goto clean_exit;
 	}
 
-	sprintf(query, 
-		"DELETE FROM %s "			\
-		"WHERE ttl < NOW() - INTERVAL '%d' HOUR;",
-		db->table, ttl);
+	snprintf(query, QUERY_STRING_SIZE,
+		 "DELETE FROM `%s` "			\
+		 "WHERE ttl < NOW() - INTERVAL %d HOUR;",
+		 db->table, ttl);
 
 	if(mysql_query(con, query)) {
 		fprintf(stderr, "! Error: %s\n", mysql_error(con));
@@ -342,11 +400,15 @@ int dns_cache_delete_table(struct ipta_db_info *db)
 	MYSQL *con = NULL;
 	int retval = RETVAL_OK;
 	char *query = NULL;
+
+	if(!is_valid_sql_identifier(db->table)) {
+		fprintf(stderr, "! Invalid DNS table name '%s'.\n", db->table);
+		return RETVAL_ERROR;
+	}
 	
 	con = open_db(db);
 	if(!con) {
-		fprintf(stderr, "! Unable to open database.\n" \
-			"  Error: %s", mysql_error(con));
+		fprintf(stderr, "! Unable to open database.\n");
 		retval = RETVAL_ERROR;
 		goto clean_exit;
 	}
@@ -358,9 +420,7 @@ int dns_cache_delete_table(struct ipta_db_info *db)
 		goto clean_exit;
 	}
 
-	sprintf(query, 
-		"DELETE * FROM %s;",
-		db->table);
+	snprintf(query, QUERY_STRING_SIZE, "DROP TABLE `%s`;", db->table);
 
 	if(mysql_query(con, query)) {
 		fprintf(stderr, "! Error: %s\n", mysql_error(con));
@@ -380,12 +440,48 @@ clean_exit:
 
 
 /***********************************************************************
- * clear the entire table which removes all records but lets the table
- * remain to be populated by ne records.
+ * Clear the entire table which removes all records but lets the table
+ * remain to be populated by new records.
  ***********************************************************************/
 int dns_cache_clear_table(struct ipta_db_info *db) 
 {
-	fprintf(stderr,"Function is a stub and not implemented.\n");
+	MYSQL *con = NULL;
+	int retval = RETVAL_OK;
+	char *query = NULL;
 
-	return RETVAL_OK;
+	if(!is_valid_sql_identifier(db->table)) {
+		fprintf(stderr, "! Invalid DNS table name '%s'.\n", db->table);
+		return RETVAL_ERROR;
+	}
+
+	con = open_db(db);
+	if(!con) {
+		fprintf(stderr, "! Unable to open database.\n");
+		retval = RETVAL_ERROR;
+		goto clean_exit;
+	}
+
+	query = calloc(1, QUERY_STRING_SIZE);
+	if(!query) {
+		fprintf(stderr, "! Error, unable to allocate memory.\n");
+		retval = RETVAL_ERROR;
+		goto clean_exit;
+	}
+
+	snprintf(query, QUERY_STRING_SIZE, "DELETE FROM `%s`;", db->table);
+
+	if(mysql_query(con, query)) {
+		fprintf(stderr, "! Error: %s\n", mysql_error(con));
+		retval = RETVAL_ERROR;
+		goto clean_exit;
+	}
+
+	retval = RETVAL_OK;
+
+clean_exit:
+	free(query);
+	if(con)
+		mysql_close(con);
+
+	return retval;
 }

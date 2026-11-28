@@ -22,6 +22,11 @@
  * long as you do not violate any terms and condition in the LICENCE.
  **********************************************************************/
 
+#ifndef IPTA_H
+#define IPTA_H
+
+#include <stddef.h>
+#include <netdb.h>
 #include <mysql.h>
 
 /* Overall generic defines */
@@ -31,7 +36,7 @@
 #define ERROR_FILE_OPEN -1
 
 /* Ipta defines */
-#define ACTION_IMPORT 1;
+#define ACTION_IMPORT 1
 #define IPTA_LINE_PREFIX "IPT: "
 #define QUERY_STRING_SIZE 32768
 #define QUERY_ROW_COUNT 100
@@ -42,6 +47,7 @@
 #define DEFAULT_DB_PASSWORD "ipta"
 #define DEFAULT_DB_NAME "ipta"
 #define DEFAULT_DB_TABLENAME "logs"
+#define DEFAULT_DNS_TTL (24 * 14)
 
 /* Flags */
 #define FLAG_SET 1
@@ -55,9 +61,13 @@
 #define RETVAL_NONAME 1
 
 /* Specific defines */
-#define HOSTNAME_MAX_LEN 256
+#ifdef NI_MAXHOST
+#define HOSTNAME_MAX_LEN NI_MAXHOST
+#else
+#define HOSTNAME_MAX_LEN 1025
+#endif
 #define ANALYZE_LIMIT_MAX 1000
-#define CONFIG_FILE_PATH "~/.ipta/config"
+#define CONFIG_FILE_PATH "~/.ipta"
 
 struct ipta_flags {
 	int no_lo;
@@ -75,6 +85,7 @@ struct ipta_db_info {
 	char pass[IPTA_DB_INFO_STRLEN];
 	char name[IPTA_DB_INFO_STRLEN];
 	char table[IPTA_DB_INFO_STRLEN];
+	int ttl;
 };
 
 struct ipta_config {
@@ -87,19 +98,18 @@ struct ipta_config {
 };
 
 /* Function declarations */
+int is_valid_sql_identifier(const char *name);
 int analyze(struct ipta_db_info *db, struct ipta_flags *flags, int analyze_limit, 
 	    struct ipta_db_info *dns);
 MYSQL *open_db(struct ipta_db_info *db);
-int create_config(void);
-int restore_db(struct ipta_db_info *db);
-int save_db(struct ipta_db_info *db);
 int create_db(struct ipta_db_info *db);
 int create_table(struct ipta_db_info *db);
 int delete_table(struct ipta_db_info *db);
 int list_tables(struct ipta_db_info *db);
 int clear_database(struct ipta_db_info *db);
 int follow(char *filename, struct ipta_flags *flags, struct ipta_db_info *dns);
-int get_host_by_addr(char *ip_address, char *hostname, int maxlen, struct ipta_db_info *db);
+char *dns_host_trim(char *s, int maxlen);
+int get_host_by_addr(const char *ip_address, char *hostname, int maxlen, struct ipta_db_info *db);
 int import_syslog(struct ipta_db_info *db, char *filename);
 void print_license(void);
 void print_usage(void);
@@ -107,8 +117,10 @@ void print_usage(void);
 /* dns cache prototypes */
 int dns_dump_cache(struct ipta_db_info *db);
 int dns_cache_create_table(struct ipta_db_info *db);
-int dns_cache_add(struct ipta_db_info *db, char *ip_address, char *hostname);
-int dns_cache_get(struct ipta_db_info *db, char *ip_address, char *hostname, char *ttl);
+int dns_cache_add(struct ipta_db_info *db, const char *ip_address, const char *hostname);
+int dns_cache_get(struct ipta_db_info *db, const char *ip_address, char *hostname, size_t hostname_size, int ttl);
 int dns_cache_delete_table(struct ipta_db_info *db);
 int dns_cache_clear_table(struct ipta_db_info *db);
-int dns_cache_prune(struct ipta_db_info *db, int ttl); /* This should change to include ttl */
+int dns_cache_prune(struct ipta_db_info *db, int ttl);
+
+#endif /* IPTA_H */

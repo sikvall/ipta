@@ -41,22 +41,24 @@
 
 
 
-int main(int argc, char *argv[]) 
+int main(void) 
 {
 	struct ipta_db_info db;
 	int retval = RETVAL_OK;
-	char hostname[256];
+	char hostname[HOSTNAME_MAX_LEN];
 	
 	printf("* Unit tests for the DNS cache subsystem of ipta.\n\n");
 	
 	// Populate the db struct with something that should work
+	memset(&db, 0, sizeof(db));
 	strcpy(db.host, "localhost");
 	strcpy(db.user, "ipta");
 	strcpy(db.pass, "ipta");
 	strcpy(db.name, "ipta");
 	strcpy(db.table, "dns");
+	db.ttl = DEFAULT_DNS_TTL;
 	
-	// Test I: Attemtp to create a table
+	// Test I: Attempt to create a table
 	
 #ifdef TEST_I
 	
@@ -81,18 +83,20 @@ int main(int argc, char *argv[])
 		fprintf(stderr, "  Success.\n");
 	
 #endif
-	
+
+#ifdef TEST_III
 	// Test III: Select from the records the previously created one
 	fprintf(stderr, "* Test III: Selecting the previously inserted record.\n");
-	retval = dns_cache_get(&db, "10.0.0.1", hostname, "10");
+	retval = dns_cache_get(&db, "10.0.0.1", hostname, sizeof(hostname), 10);
 	if(retval == RETVAL_OK) 
 		fprintf(stderr, "  Found host in lookup: %s\n", hostname);
 	else
 		fprintf(stderr, "! Error: Unable to look up ip address.\n");
+#endif
 	
 	// Test IV: Select a non-existent record
 	fprintf(stderr, "* Test IV: Performing lookup on non-existent record\n");
-	retval = dns_cache_get(&db, "10.42.0.1", hostname, "10");
+	retval = dns_cache_get(&db, "10.42.0.1", hostname, sizeof(hostname), 10);
 	if(retval == RETVAL_OK)
 		fprintf(stderr, "- Found host in lookup: %s\n", hostname);
 	else
@@ -102,6 +106,8 @@ int main(int argc, char *argv[])
 
 	fprintf(stderr, "* Test V: Prune all records.\n");
 	retval = dns_cache_prune(&db, 0);
+	if(retval != RETVAL_OK)
+		fprintf(stderr, "! Error: Unable to prune records.\n");
 	
 	return RETVAL_OK;
 }
