@@ -1,0 +1,307 @@
+#!/bin/sh
+######################################################################
+# configure - GNU-style configuration script for ipta
+#
+# Checks the build toolchain and MySQL/MariaDB client libraries and
+# writes config.mk for the top-level Makefile.
+######################################################################
+
+set -eu
+
+PACKAGE="ipta"
+VERSION="0.3.3"
+
+# Standard GNU defaults
+PREFIX="/usr/local"
+BINDIR=""
+DOCDIR=""
+CC="${CC:-}"
+CPPFLAGS="${CPPFLAGS:-}"
+CFLAGS="${CFLAGS:-}"
+LDFLAGS="${LDFLAGS:-}"
+LIBS="${LIBS:-}"
+
+ENABLE_DEBUG="no"
+ENABLE_SANITIZERS="no"
+MYSQL_CONFIG=""
+MYSQL_INCLUDES=""
+MYSQL_LIBS=""
+
+print_help() {
+	cat <<EOF
+Usage: ./configure [OPTIONS] [VAR=VALUE ...]
+
+Configuration options:
+  --help                      Display this help and exit
+  --version                   Display version information and exit
+
+Installation directories:
+  --prefix=PREFIX             Install prefix [/usr/local]
+  --bindir=DIR                User executables [PREFIX/bin]
+  --docdir=DIR                Documentation root [PREFIX/share/doc/ipta]
+
+Build options:
+  --enable-debug              Build with debug symbols (-g -O0)
+  --enable-sanitizers         Enable AddressSanitizer and UBSan
+  --with-mysql-config=PATH    Path to mysql_config or mariadb_config
+  --with-mysql-includes=DIR   Directory containing mysql.h
+  --with-mysql-libs=DIR       Directory containing libmysqlclient
+
+Influential environment variables:
+  CC                          C compiler command
+  CFLAGS                      C compiler flags
+  CPPFLAGS                    C preprocessor flags
+  LDFLAGS                     Linker flags
+  LIBS                        Additional libraries to link
+
+Example:
+  ./configure --prefix=/usr/local
+  make
+  sudo make install
+EOF
+}
+
+die() {
+	echo "configure: error: $*" >&2
+	exit 1
+}
+
+# Parse GNU-style arguments and VAR=VALUE overrides
+for arg in "$@"; do
+	case "$arg" in
+		--help|-h)
+			print_help
+			exit 0
+			;;
+		--version|-V)
+			echo "$PACKAGE configure $VERSION"
+			exit 0
+			;;
+		--prefix=*)
+			PREFIX="${arg#*=}"
+			;;
+		--bindir=*)
+			BINDIR="${arg#*=}"
+			;;
+		--docdir=*)
+			DOCDIR="${arg#*=}"
+			;;
+		--enable-debug)
+			ENABLE_DEBUG="yes"
+			;;
+		--disable-debug)
+			ENABLE_DEBUG="no"
+			;;
+		--enable-sanitizers)
+			ENABLE_SANITIZERS="yes"
+			;;
+		--disable-sanitizers)
+			ENABLE_SANITIZERS="no"
+			;;
+		--with-mysql-config=*)
+			MYSQL_CONFIG="${arg#*=}"
+			;;
+		--with-mysql-includes=*)
+			MYSQL_INCLUDES="${arg#*=}"
+			;;
+		--with-mysql-libs=*)
+			MYSQL_LIBS="${arg#*=}"
+			;;
+		CC=*)
+			CC="${arg#*=}"
+			;;
+		CFLAGS=*)
+			CFLAGS="${arg#*=}"
+			;;
+		CPPFLAGS=*)
+			CPPFLAGS="${arg#*=}"
+			;;
+		LDFLAGS=*)
+			LDFLAGS="${arg#*=}"
+			;;
+		LIBS=*)
+			LIBS="${arg#*=}"
+			;;
+		*)
+			die "unrecognized option: '$arg' (try './configure --help')"
+			;;
+	esac
+done
+
+[ -n "$BINDIR" ] || BINDIR="$PREFIX/bin"
+[ -n "$DOCDIR" ] || DOCDIR="$PREFIX/share/doc/$PACKAGE"
+
+# Helper to find a command in PATH
+find_cmd() {
+	for candidate in "$@"; do
+		if command -v "$candidate" >/dev/null 2>&1; then
+			command -v "$candidate"
+			return 0
+		fi
+	done
+	return 1
+}
+
+# 1. Check C compiler
+printf "checking for C compiler... "
+if [ -n "$CC" ]; then
+	if ! command -v "$CC" >/dev/null 2>&1; then
+		echo "no"
+		die "specified C compiler '$CC' not found"
+	fi
+else
+	CC="$(find_cmd gcc cc clang || true)"
+	if [ -z "$CC" ]; then
+		echo "no"
+		die "no acceptable C compiler found in PATH"
+	fi
+fi
+echo "$CC"
+
+# 2. Check standard build utilities
+printf "checking for install... "
+INSTALL="$(find_cmd install || true)"
+if [ -z "$INSTALL" ]; then
+	echo "no"
+	die "'install' utility not found in PATH"
+fi
+echo "$INSTALL"
+
+printf "checking for strip... "
+STRIP="$(find_cmd strip || true)"
+if [ -n "$STRIP" ]; then
+	echo "$STRIP"
+else
+	echo "no (optional)"
+	STRIP="true"
+fi
+
+printf "checking for pdflatex... "
+PDFLATEX="$(find_cmd pdflatex || true)"
+if [ -n "$PDFLATEX" ]; then
+	echo "$PDFLATEX"
+else
+	echo "no (optional; 'make manual' will be unavailable)"
+fi
+
+# 3. Determine compiler flags
+if [ -z "$CFLAGS" ]; then
+	if [ "$ENABLE_DEBUG" = "yes" ]; then
+		CFLAGS="-O0 -g -Wall -Wextra"
+	else
+		CFLAGS="-O2 -Wall -Wextra"
+	fi
+fi
+
+if [ "$ENABLE_SANITIZERS" = "yes" ]; then
+	CFLAGS="$CFLAGS -g -fno-omit-frame-pointer -fsanitize=address,undefined"
+	LDFLAGS="$LDFLAGS -fsanitize=address,undefined"
+fi
+
+# 4. Detect MySQL / MariaDB client flags
+MYSQL_CFLAGS=""
+MYSQL_LDFLAGS=""
+
+printf "checking for MySQL/MariaDB client configuration... "
+if [ -n "$MYSQL_INCLUDES" ] || [ -n "$MYSQL_LIBS" ]; then
+	[ -n "$MYSQL_INCLUDES" ] && MYSQL_CFLAGS="-I$MYSQL_INCLUDES"
+	[ -n "$MYSQL_LIBS" ] && MYSQL_LDFLAGS="-L$MYSQL_LIBS"
+	MYSQL_LDFLAGS="$MYSQL_LDFLAGS -lmysqlclient"
+	echo "custom"
+elif [ -n "$MYSQL_CONFIG" ]; then
+	[ -x "$MYSQL_CONFIG" ] || die "cannot execute '$MYSQL_CONFIG'"
+	MYSQL_CFLAGS="$("$MYSQL_CONFIG" --cflags)"
+	MYSQL_LDFLAGS="$("$MYSQL_CONFIG" --libs)"
+	echo "$MYSQL_CONFIG"
+else
+	MYSQL_CONFIG="$(find_cmd mysql_config mariadb_config || true)"
+	if [ -n "$MYSQL_CONFIG" ]; then
+		MYSQL_CFLAGS="$("$MYSQL_CONFIG" --cflags)"
+		MYSQL_LDFLAGS="$("$MYSQL_CONFIG" --libs)"
+		echo "$MYSQL_CONFIG"
+	elif command -v pkg-config >/dev/null 2>&1 && pkg-config --exists mysqlclient; then
+		MYSQL_CFLAGS="$(pkg-config --cflags mysqlclient)"
+		MYSQL_LDFLAGS="$(pkg-config --libs mysqlclient)"
+		echo "pkg-config (mysqlclient)"
+	elif command -v pkg-config >/dev/null 2>&1 && pkg-config --exists mariadb; then
+		MYSQL_CFLAGS="$(pkg-config --cflags mariadb)"
+		MYSQL_LDFLAGS="$(pkg-config --libs mariadb)"
+		echo "pkg-config (mariadb)"
+	elif [ -f /usr/include/mysql/mysql.h ]; then
+		MYSQL_CFLAGS="-I/usr/include/mysql"
+		MYSQL_LDFLAGS="-lmysqlclient"
+		echo "/usr/include/mysql"
+	elif [ -f /usr/include/mariadb/mysql.h ]; then
+		MYSQL_CFLAGS="-I/usr/include/mariadb"
+		MYSQL_LDFLAGS="-lmariadb"
+		echo "/usr/include/mariadb"
+	else
+		echo "not found"
+		die "MySQL/MariaDB client development files not found. Install libmysqlclient-dev or libmariadb-dev, or use --with-mysql-includes/--with-mysql-libs."
+	fi
+fi
+
+# 5. Compile & link test against mysql.h and client library
+TMPDIR_CFG="$(mktemp -d "${TMPDIR:-/tmp}/ipta-cfg.XXXXXX")"
+trap 'rm -rf "$TMPDIR_CFG"' EXIT
+
+cat >"$TMPDIR_CFG/conftest.c" <<'EOF'
+#include <mysql.h>
+int main(void) {
+	MYSQL *con = mysql_init(NULL);
+	if (con) mysql_close(con);
+	return 0;
+}
+EOF
+
+printf "checking whether C compiler works with mysql.h and client library... "
+# shellcheck disable=SC2086
+if "$CC" $CPPFLAGS $CFLAGS $MYSQL_CFLAGS "$TMPDIR_CFG/conftest.c" $LDFLAGS $MYSQL_LDFLAGS $LIBS -o "$TMPDIR_CFG/conftest" >"$TMPDIR_CFG/conftest.err" 2>&1; then
+	echo "yes"
+else
+	echo "no"
+	cat "$TMPDIR_CFG/conftest.err" >&2
+	die "failed to compile/link test program against MySQL/MariaDB client library"
+fi
+
+# 6. Write config.mk
+printf "creating config.mk... "
+cat >config.mk <<EOF
+# Generated by ./configure on $(date -u '+%Y-%m-%d %H:%M:%S UTC')
+# Do not edit manually; re-run ./configure instead.
+
+PACKAGE        := $PACKAGE
+VERSION        := $VERSION
+PREFIX         := $PREFIX
+BINDIR         := $BINDIR
+DOCDIR         := $DOCDIR
+
+CC             := $CC
+INSTALL        := $INSTALL
+STRIP          := $STRIP
+PDFLATEX       := $PDFLATEX
+
+CPPFLAGS       := $CPPFLAGS
+CFLAGS         := $CFLAGS
+LDFLAGS        := $LDFLAGS
+LIBS           := $LIBS
+
+MYSQL_CFLAGS   := $MYSQL_CFLAGS
+MYSQL_LDFLAGS  := $MYSQL_LDFLAGS
+EOF
+echo "done"
+
+cat <<EOF
+
+Configuration summary for $PACKAGE $VERSION:
+  C compiler:      $CC
+  CFLAGS:          $CFLAGS
+  MySQL CFLAGS:    $MYSQL_CFLAGS
+  MySQL LDFLAGS:   $MYSQL_LDFLAGS
+  Install prefix:  $PREFIX
+  Binary dir:      $BINDIR
+  Debug mode:      $ENABLE_DEBUG
+  Sanitizers:      $ENABLE_SANITIZERS
+
+Run 'make' to build, 'make check' to test, and 'make install' to install.
+EOF

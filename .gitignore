@@ -4,5 +4,11 @@
 *.synctex*
 *.toc
 *.o
+*.d
+*~
+/build/
+/config.mk
+/ipta
+/ipta-*.tar.gz
 src/ipta
 src/dns_cache-test
