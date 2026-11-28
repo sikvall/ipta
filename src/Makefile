@@ -31,7 +31,7 @@ objects = main.o import-syslog.o analyze.o gethostbyaddr.o   \
 
 #dns_cache.o
 target = ipta
-headers = ipta.h cfg.h
+headers = ipta.h cfg2.h libfuncs.h
 includes = /usr/include/mysql/
 libs = /usr/local/mysql/lib/
 link = mysqlclient
@@ -48,15 +48,15 @@ cflags = -O3 -Wall ${width}
 all: ipta dns_cache-test 
 
 ipta: ${objects}
-	${cc} ${cflags} ${objects} -o ${target} -l ${link}
+	${cc} ${cflags} ${objects} -o ${target} -L ${libs} -l ${link}
 
-dns_cache-test: ${objects} dns_cache-test.o db_maintenance.o
-	${cc} ${cflags} dns_cache.o dns_cache-test.o db_maintenance.o -o dns_cache-test -l ${link}
+dns_cache-test: dns_cache.o dns_cache-test.o db_maintenance.o
+	${cc} ${cflags} dns_cache.o dns_cache-test.o db_maintenance.o -o dns_cache-test -L ${libs} -l ${link}
 
-dns_cache-test.o: dns_cache-test.c dns_cache.c ipta.h
+dns_cache-test.o: dns_cache-test.c ipta.h
 	${cc} ${cflags} -c dns_cache-test.c -I ${includes}
 
-main.o: main.c ipta.h
+main.o: main.c ipta.h cfg2.h libfuncs.h
 	${cc} ${cflags} -c main.c -I ${includes}
 
 dns_cache.o: dns_cache.c ipta.h
@@ -66,33 +66,30 @@ cfg2.o: cfg2.c cfg2.h
 	${cc} ${cflags} -c cfg2.c -I ${includes}
 
 import-syslog.o: import-syslog.c ipta.h
-	${cc} ${cflags} -c import-syslog.c -L ${libs} -I ${includes}	
+	${cc} ${cflags} -c import-syslog.c -I ${includes}
 
 analyze.o: analyze.c ipta.h
-	${cc} ${cflags} -c analyze.c -L ${libs} -I ${includes}
+	${cc} ${cflags} -c analyze.c -I ${includes}
 
 gethostbyaddr.o: ipta.h gethostbyaddr.c
-	${cc} ${cflags} -c gethostbyaddr.c -L ${libs} -I ${includes}
+	${cc} ${cflags} -c gethostbyaddr.c -I ${includes}
 
 print_licence.o: print_licence.c
-	${cc} ${cflags} -c print_licence.c  -L ${libs} -I ${includes}
+	${cc} ${cflags} -c print_licence.c -I ${includes}
 
 db_maintenance.o: db_maintenance.c ipta.h
-	${cc} ${cflags} -c db_maintenance.c -L ${libs} -I ${includes}
+	${cc} ${cflags} -c db_maintenance.c -I ${includes}
 
 follow.o: follow.c ipta.h
-	${cc} ${cflags} -c follow.c -L ${libs} -I ${includes}
+	${cc} ${cflags} -c follow.c -I ${includes}
 
 libfuncs.o: libfuncs.c libfuncs.h
-	${cc} ${cflags} -c libfuncs.c -L ${libs} -I ${includes}
+	${cc} ${cflags} -c libfuncs.c -I ${includes}
 
 # Special targets here
 
 clean:
-	rm -rf *.o
-	rm -rf *~
-	rm ipta
-	rm dns_cache-test
+	rm -f *.o *~ ipta dns_cache-test
 
 checkout:
 	co -l *.c *.h Makefile LICENSE
