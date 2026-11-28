@@ -10,6 +10,11 @@
  *	this is the library header
  */
 
+#ifndef CFG2_H
+#define CFG2_H
+
+#include <stdio.h>
+
 /* preprocessor definitions and macros */
 #define CFG_TRUE 1
 #define CFG_FALSE 0
@@ -108,3 +113,8 @@ cfg_long cfg_value_get_long(cfg_t*, cfg_char*, cfg_int);
 
 /* retrieve a specific value by key as double precision floating point. */
 cfg_double cfg_value_get_double(cfg_t*, cfg_char*);
+
+/* update an existing key's value */
+cfg_error_t cfg_value_set(cfg_t*, cfg_char*, cfg_char*);
+
+#endif /* CFG2_H */

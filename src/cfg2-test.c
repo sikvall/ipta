@@ -38,13 +38,13 @@ int main(void)
 		printf("cfg_init() ERROR: %d\n", err);
 		goto exit;
 	}
-	if (err > 0) {
-		printf("cfg_cache_size_set() ERROR: %d\n", err);
-		goto exit;
-	}
 	printf("* cache size: %d\n", st.cache_size);
 	puts("* parse");
-	err = cfg_parse_buffer(&st, buf, strlen(buf));
+	err = cfg_parse_buffer(&st, buf, (cfg_int)strlen(buf));
+	if (err > 0) {
+		printf("cfg_parse_buffer() ERROR: %d\n", err);
+		goto exit;
+	}
 	err = cfg_parse_file(&st, "test.cfg");
 	puts("* actions");
 	if (err > 0) {

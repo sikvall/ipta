@@ -27,28 +27,35 @@ void cfg_cache_clear(cfg_t *st)
 cfg_error_t cfg_cache_size_set(cfg_t *st, cfg_int size)
 {
 	int diff;
+	cfg_uint32 *new_hash;
+	cfg_int *new_index;
+
 	if (st->init != CFG_TRUE)
 		return CFG_ERROR_INIT;
 	if (size < 0)
 		return CFG_ERROR_CRITICAL;
 	// Check if we are setting the buffers to zero length
 	if (size == 0) {
-		if (st->cache_keys_hash)
-			free(st->cache_keys_hash);
+		free(st->cache_keys_hash);
 		st->cache_keys_hash = NULL;
-		if (st->cache_keys_index)
-			free(st->cache_keys_index);
+		free(st->cache_keys_index);
 		st->cache_keys_index = NULL;
 	} else {
-		st->cache_keys_hash = (cfg_uint32 *)realloc(st->cache_keys_hash, size * sizeof(cfg_uint32));
-		st->cache_keys_index = (cfg_int *)realloc(st->cache_keys_index, size * sizeof(cfg_int));
-		if (!st->cache_keys_index || !st->cache_keys_hash)
+		new_hash = (cfg_uint32 *)realloc(st->cache_keys_hash, (size_t)size * sizeof(cfg_uint32));
+		if (!new_hash)
 			return CFG_ERROR_ALLOC;
+		st->cache_keys_hash = new_hash;
+
+		new_index = (cfg_int *)realloc(st->cache_keys_index, (size_t)size * sizeof(cfg_int));
+		if (!new_index)
+			return CFG_ERROR_ALLOC;
+		st->cache_keys_index = new_index;
+
 		// if the new buffers are larger, lets fill the extra indexes with zeroes
 		if (size > st->cache_size) {
 			diff = size - st->cache_size;
-			memset((void *)&st->cache_keys_hash[st->cache_size], 0, diff * sizeof(cfg_uint32));
-			memset((void *)&st->cache_keys_index[st->cache_size], 0, diff * sizeof(cfg_int));
+			memset((void *)&st->cache_keys_hash[st->cache_size], 0, (size_t)diff * sizeof(cfg_uint32));
+			memset((void *)&st->cache_keys_index[st->cache_size], 0, (size_t)diff * sizeof(cfg_int));
 		}
 	}
 	st->cache_size = size;
@@ -72,30 +79,32 @@ cfg_error_t cfg_init(cfg_t *st, cfg_int cache_size)
 	return CFG_ERROR_OK;
 }
 
-// fast fnv-32 hash
+// fast fnv-1a 32-bit hash
 static cfg_uint32 cfg_hash_get(cfg_char *str)
 {
-	cfg_uint32 hash = 0x811c9dc5;
+	cfg_uint32 hash = 0x811c9dc5u;
 	if (str)
-		while(*str) {
-			// or multiple with addition and bit shifting:
-			// hash += (hash << 1) + (hash << 4) + (hash
-			// << 7) + (hash << 8) + (hash << 24); 
-			hash *= hash;
-			hash ^= *str++;
+		while (*str) {
+			hash ^= (unsigned char)*str++;
+			hash *= 0x01000193u;
 		}
 	return hash;
 }
 
-#define cfg_escape_char_trim(c, p, end)		\
-	*p = c;					\
-	memmove(p + 1, p + 2, end - (p + 1));	\
-	*((end)--) = '\0'
+#define cfg_escape_char_trim(c, p, end)				\
+	do {							\
+		*(p) = (c);					\
+		memmove((p) + 1, (p) + 2,			\
+			(size_t)((end) - ((p) + 2)) + 1);	\
+		(end)--;					\
+	} while (0)
 
-#define cfg_multi_line_trim(p, end)	  \
-	memmove(p, p + 2, end - (p + 2)); \
-	end -= 2;			  \
-	*(end) = '\0'
+#define cfg_multi_line_trim(p, end)				\
+	do {							\
+		memmove((p), (p) + 2,				\
+			(size_t)((end) - ((p) + 2)) + 1);	\
+		(end) -= 2;					\
+	} while (0)
 
 // escape all special characters (like \n) in a string
 static cfg_char *cfg_value_escape(cfg_char *str) {
@@ -108,7 +117,7 @@ static cfg_char *cfg_value_escape(cfg_char *str) {
 			switch (next) {
 			case '\n': // multi-line value: remove the \\ and \n characters
 				cfg_multi_line_trim(p, end);
-				break;
+				continue;
 			case 'n':
 				cfg_escape_char_trim('\n', p, end);
 				break;
@@ -126,6 +135,8 @@ static cfg_char *cfg_value_escape(cfg_char *str) {
 				break;
 			case 'b':
 				cfg_escape_char_trim('\b', p, end);
+				break;
+			default:
 				break;
 			}
 		}
@@ -164,7 +175,8 @@ cfg_int cfg_key_get_index(cfg_t *st, cfg_char *key)
 		return -1;
 	hash = cfg_hash_get(key);
 	while (i < st->nkeys) {
-		if (hash == st->entry[i].key_hash)
+		if (hash == st->entry[i].key_hash &&
+		    st->entry[i].key && !strcmp(st->entry[i].key, key))
 			return i;
 		i++;
 	}
@@ -180,7 +192,8 @@ cfg_char* cfg_key_get(cfg_t *st, cfg_char *value)
 		return NULL;
 	hash = cfg_hash_get(value);
 	while (i < st->nkeys) {
-		if (hash == st->entry[i].value_hash)
+		if (hash == st->entry[i].value_hash &&
+		    st->entry[i].value && !strcmp(st->entry[i].value, value))
 			return st->entry[i].key;
 		i++;
 	}
@@ -197,11 +210,15 @@ cfg_char* cfg_value_get(cfg_t *st, cfg_char *key)
 	hash = cfg_hash_get(key);
 
 	// check for value in cache first
-	if (st->cache_size > 0) {
+	if (st->cache_size > 0 && st->cache_keys_hash && st->cache_keys_index) {
 		i = 0;
 		while (i < st->cache_size) {
-			if (hash == st->cache_keys_hash[i])
-				return st->entry[st->cache_keys_index[i]].value;
+			if (hash == st->cache_keys_hash[i]) {
+				cfg_int idx = st->cache_keys_index[i];
+				if (idx >= 0 && idx < st->nkeys &&
+				    st->entry[idx].key && !strcmp(st->entry[idx].key, key))
+					return st->entry[idx].value;
+			}
 			i++;
 		}
 	}
@@ -209,14 +226,15 @@ cfg_char* cfg_value_get(cfg_t *st, cfg_char *key)
 	// check for value in main list
 	i = 0;
 	while (i < st->nkeys) {
-		if (hash == st->entry[i].key_hash) {
-			if (st->cache_size > 0) {
+		if (hash == st->entry[i].key_hash &&
+		    st->entry[i].key && !strcmp(st->entry[i].key, key)) {
+			if (st->cache_size > 0 && st->cache_keys_hash && st->cache_keys_index) {
 				// lets add to the cache
 				if (st->cache_size > 1) {
 					memmove((void *)(st->cache_keys_hash + 1), (void *)st->cache_keys_hash,
-					        (st->cache_size - 1) * sizeof(cfg_uint32));
+					        (size_t)(st->cache_size - 1) * sizeof(cfg_uint32));
 					memmove((void *)(st->cache_keys_index + 1), (void *)st->cache_keys_index,
-					        (st->cache_size - 1) * sizeof(cfg_int));
+					        (size_t)(st->cache_size - 1) * sizeof(cfg_int));
 				}
 				st->cache_keys_hash[0] = hash;
 				st->cache_keys_index[0] = i;
@@ -256,23 +274,25 @@ cfg_double cfg_value_get_double(cfg_t *st, cfg_char *key)
 cfg_error_t cfg_value_set(cfg_t *st, cfg_char *key, cfg_char *value)
 {
 	cfg_int i = 0;
-	cfg_int len = strlen(value);
+	size_t len;
 	cfg_uint32 hash_key;
+	cfg_char *new_val;
 
-	if (!value || !key || st->nkeys == 0)
+	if (!st || !value || !key || st->nkeys == 0)
 		return CFG_ERROR_CRITICAL;
+	len = strlen(value);
 	hash_key = cfg_hash_get(key);
-	value = cfg_value_escape(value);
 	while (i < st->nkeys) {
-		if (hash_key == st->entry[i].key_hash) {
-			st->entry[i].value_hash = cfg_hash_get(value);
-			if (st->entry[i].value)
-				free(st->entry[i].value);
-			st->entry[i].value = (cfg_char *)malloc((len + 1) * sizeof(cfg_char));
-			if (!st->entry[i].value)
+		if (hash_key == st->entry[i].key_hash &&
+		    st->entry[i].key && !strcmp(st->entry[i].key, key)) {
+			new_val = (cfg_char *)malloc((len + 1) * sizeof(cfg_char));
+			if (!new_val)
 				return CFG_ERROR_ALLOC;
-			strncpy(st->entry[i].value, value, len);
-			st->entry[i].value[len] = '\0';
+			memcpy(new_val, value, len + 1);
+			cfg_value_escape(new_val);
+			free(st->entry[i].value);
+			st->entry[i].value = new_val;
+			st->entry[i].value_hash = cfg_hash_get(new_val);
 			return CFG_ERROR_OK;
 		}
 		i++;
@@ -286,8 +306,6 @@ static cfg_error_t cfg_free_memory(cfg_t *st)
 
 	if (!st->entry && st->nkeys)
 		return CFG_ERROR_CRITICAL;
-	if (!st->nkeys) // nothing to do here
-		return CFG_ERROR_OK;
 
 	while (i < st->nkeys) {
 		if (!st->entry[i].key) {
@@ -304,14 +322,10 @@ static cfg_error_t cfg_free_memory(cfg_t *st)
 	}
 	free(st->entry);
 	st->entry = NULL;
-	if (st->cache_keys_index) {
-		free(st->cache_keys_index);
-		st->cache_keys_index = NULL;
-	}
-	if (st->cache_keys_hash) {
-		free(st->cache_keys_hash);
-		st->cache_keys_hash = NULL;
-	}
+	free(st->cache_keys_index);
+	st->cache_keys_index = NULL;
+	free(st->cache_keys_hash);
+	st->cache_keys_hash = NULL;
 	st->nkeys = 0;
 	return CFG_ERROR_OK;
 }
@@ -322,41 +336,39 @@ cfg_error_t cfg_free(cfg_t *st)
 
 	if (st->init != CFG_TRUE)
 		return CFG_ERROR_INIT;
-	if (st->nkeys) {
-		ret = cfg_free_memory(st);
-		if (ret > 0)
-			return ret;
 
-		st->buf = NULL;
-		st->buf_size = 0;
+	ret = cfg_free_memory(st);
+	if (ret > 0)
+		return ret;
 
-		if (st->file)
-			fclose(st->file);
+	st->buf = NULL;
+	st->buf_size = 0;
+
+	if (st->file) {
+		fclose(st->file);
 		st->file = NULL;
 	}
-	memset((void *)st, 0, sizeof(st));
+
+	memset((void *)st, 0, sizeof(*st));
 	st->init = CFG_FALSE; // not needed if CFG_FALSE is zero
 	return CFG_ERROR_OK;
 }
 
-// a couple of helper macros
-#define cfg_check_endline_multiline(bp, buf) \
-	*bp == '\n' && (bp > buf && *(bp - 1) != '\\')
-
-#define cfg_check_line_equalsign(bp, ec, ls) \
-	*bp = '\0'; \
-	ec = strchr(ls, '='); \
-	*bp = '\n'; \
-	if (bp - ls == 0 || *ls == '#' || !ec) { \
-		ls = bp + 1; \
-		bp++; \
-		continue; \
+static cfg_char *cfg_find_line_end(cfg_char *ls, cfg_char *bend)
+{
+	cfg_char *bp = ls;
+	while (bp < bend) {
+		if (*bp == '\n' && !(bp > ls && *(bp - 1) == '\\'))
+			return bp;
+		bp++;
 	}
+	return bend;
+}
 
 cfg_error_t cfg_parse_buffer(cfg_t *st, cfg_char *buf, cfg_int sz)
 {
 	cfg_int n, ret, nkeys;
-	cfg_char *bp, *bend, *ls, *ec;
+	cfg_char *bp, *bend, *ls, *line_end, *ec;
 
 	if (st->init != CFG_TRUE)
 		return CFG_ERROR_INIT;
@@ -373,79 +385,87 @@ cfg_error_t cfg_parse_buffer(cfg_t *st, cfg_char *buf, cfg_int sz)
 	if (ret > 0)
 		return ret;
 	cfg_cache_clear(st);
-	if (ret > 0)
-		return ret;
 
-	// find the number of keys by going trough the entire buffer
-        // initially. we use this method instead of a growing list,
-        // since realloc can end up being slow. even if our estimate
-        // is off a little realloc will have to copy all pointer
-        // values for the buffer to grow
+	if (!buf || sz <= 0)
+		return CFG_ERROR_OK;
 
-	ls = bp = st->buf;
-	bend = bp + sz;
-	n = nkeys = 0;
-	while (bp < bend) {
-		// check if this is a multi-line definition
-		if (cfg_check_endline_multiline(bp, st->buf)) {
-			cfg_check_line_equalsign(bp, ec, ls);
-			nkeys++;
-			ls = bp + 1;
+	// find the number of keys by going through the entire buffer initially.
+	ls = st->buf;
+	bend = st->buf + sz;
+	nkeys = 0;
+	while (ls < bend) {
+		bp = cfg_find_line_end(ls, bend);
+		line_end = (bp > ls && *(bp - 1) == '\r') ? bp - 1 : bp;
+		if (line_end > ls && *ls != '#') {
+			ec = (cfg_char *)memchr(ls, '=', (size_t)(line_end - ls));
+			if (ec)
+				nkeys++;
 		}
-		bp++;
+		ls = (bp < bend) ? bp + 1 : bend;
+	}
+
+	if (nkeys == 0) {
+		st->entry = NULL;
+		st->nkeys = 0;
+		return CFG_ERROR_OK;
 	}
 
 	// allocate memory for the list
-	st->entry = (cfg_entry_t *)malloc(nkeys * sizeof(cfg_entry_t));
+	st->entry = (cfg_entry_t *)calloc((size_t)nkeys, sizeof(cfg_entry_t));
 	if (!st->entry)
 		return CFG_ERROR_ALLOC;
 
 	// fill keys and values
-	ls = bp = st->buf;
-	bend = bp + sz;
+	ls = st->buf;
 	n = 0;
-	while (bp < bend) {
-		// check if this is a multi-line definition
-		if (cfg_check_endline_multiline(bp, st->buf)) {
-			cfg_check_line_equalsign(bp, ec, ls);
-			/* fill key */
-			sz = ec - ls + 1;
-			st->entry[n].key = (cfg_char *)malloc(sz * sizeof(cfg_char));
-			if (!st->entry[n].key)
-				return CFG_ERROR_ALLOC;
-			strncpy(st->entry[n].key, ls, sz);
-			st->entry[n].key[sz - 1] = '\0';
-			st->entry[n].key_hash = cfg_hash_get(st->entry[n].key);
+	while (ls < bend && n < nkeys) {
+		bp = cfg_find_line_end(ls, bend);
+		line_end = (bp > ls && *(bp - 1) == '\r') ? bp - 1 : bp;
+		if (line_end > ls && *ls != '#') {
+			ec = (cfg_char *)memchr(ls, '=', (size_t)(line_end - ls));
+			if (ec) {
+				size_t klen = (size_t)(ec - ls);
+				size_t vlen = (size_t)(line_end - (ec + 1));
 
-			// fill key value
-			sz = bp - ec;
-			if (sz - 1 == 0) { // empty value
-				st->entry[n].value = NULL;
-				st->entry[n].value_hash = cfg_hash_get(NULL);
-				ls = bp + 1;
-				bp++;
+				st->entry[n].key = (cfg_char *)malloc((klen + 1) * sizeof(cfg_char));
+				if (!st->entry[n].key) {
+					st->nkeys = n;
+					cfg_free_memory(st);
+					return CFG_ERROR_ALLOC;
+				}
+				memcpy(st->entry[n].key, ls, klen);
+				st->entry[n].key[klen] = '\0';
+				st->entry[n].key_hash = cfg_hash_get(st->entry[n].key);
+
+				if (vlen == 0) { // empty value
+					st->entry[n].value = NULL;
+					st->entry[n].value_hash = cfg_hash_get(NULL);
+				} else {
+					st->entry[n].value = (cfg_char *)malloc((vlen + 1) * sizeof(cfg_char));
+					if (!st->entry[n].value) {
+						free(st->entry[n].key);
+						st->entry[n].key = NULL;
+						st->nkeys = n;
+						cfg_free_memory(st);
+						return CFG_ERROR_ALLOC;
+					}
+					memcpy(st->entry[n].value, ec + 1, vlen);
+					st->entry[n].value[vlen] = '\0';
+					st->entry[n].value_hash = cfg_hash_get(cfg_value_escape(st->entry[n].value));
+				}
 				n++;
-				continue;
 			}
-			st->entry[n].value = (cfg_char *)malloc(sz * sizeof(cfg_char));
-			if (!st->entry[n].value)
-				return CFG_ERROR_ALLOC;
-			strncpy(st->entry[n].value, ec + 1, sz);
-			st->entry[n].value[sz - 1] = '\0';
-			st->entry[n].value_hash = cfg_hash_get(cfg_value_escape(st->entry[n].value));
-			ls = bp + 1;
-			n++;
 		}
-		bp++;
+		ls = (bp < bend) ? bp + 1 : bend;
 	}
-	st->nkeys = nkeys;
+	st->nkeys = n;
 	return CFG_ERROR_OK;
 }
 
 cfg_error_t cfg_parse_file(cfg_t *st, cfg_char *filename)
 {
 	FILE *f;
-	cfg_char *buf;
+	cfg_char *buf = NULL;
 	cfg_int sz = 0, ret;
 
 	if (st->init != CFG_TRUE)
@@ -462,21 +482,25 @@ cfg_error_t cfg_parse_file(cfg_t *st, cfg_char *filename)
 		sz++;
 	rewind(f);
 
-	buf = (cfg_char *)malloc(sz * sizeof(cfg_char));
-	if (!buf) {
-		fclose(f);
-		st->file = NULL;
-		return CFG_ERROR_ALLOC;
-	}
-	if (fread(buf, sizeof(cfg_char), sz, f) != (cfg_uint32)sz) {
-		fclose(f);
-		return CFG_ERROR_FREAD;
+	if (sz > 0) {
+		buf = (cfg_char *)malloc((size_t)sz * sizeof(cfg_char));
+		if (!buf) {
+			fclose(f);
+			st->file = NULL;
+			return CFG_ERROR_ALLOC;
+		}
+		if (fread(buf, sizeof(cfg_char), (size_t)sz, f) != (size_t)sz) {
+			free(buf);
+			fclose(f);
+			st->file = NULL;
+			return CFG_ERROR_FREAD;
+		}
 	}
 	fclose(f);
 	st->file = NULL;
 
 	ret = cfg_parse_buffer(st, buf, sz);
-	free(st->buf);
+	free(buf);
 	st->buf = NULL;
 	return ret;
 }

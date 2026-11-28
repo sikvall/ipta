@@ -7,7 +7,6 @@
  * stard address should remain the same so free() should not barf. */
 char *trimwhitespace(char *str)
 {
-	size_t len = 0;
 	char *frontp = str;
 	char *endp = NULL;
 	
@@ -17,28 +16,28 @@ char *trimwhitespace(char *str)
 	if(str[0] == '\0') 
 		return str;
 	
-	len = strlen(str);
-	endp = str + len;
-	
-	// Move the front and back pointers to address the first
-	// non-whitespace characters from each end.
-	while( isspace(*frontp) ) { ++frontp; }
-	if(endp != frontp) {
-		while( isspace(*(--endp)) && endp != frontp ) {}
+	// Move frontp to the first non-whitespace character.
+	while(*frontp && isspace((unsigned char)*frontp)) {
+		++frontp;
 	}
 	
-	if( str + len - 1 != endp )
-		*(endp + 1) = '\0';
-	else if( frontp != str &&  endp == frontp )
-		*str = '\0';
+	// All-whitespace string: clear to empty string safely.
+	if(*frontp == '\0') {
+		str[0] = '\0';
+		return str;
+	}
+	
+	// Move endp to the last non-whitespace character.
+	endp = frontp + strlen(frontp) - 1;
+	while(endp > frontp && isspace((unsigned char)*endp)) {
+		--endp;
+	}
+	*(endp + 1) = '\0';
+	
 	// Shift the string so that it starts at str so that if it's
-        // dynamically allocated, we can still free it on the returned pointer.
-        // Note the reuse of endp to mean the front of the string
-        // buffer now.
-	endp = str;
+	// dynamically allocated, we can still free it on the returned pointer.
 	if(frontp != str) {
-		while( *frontp ) { *endp++ = *frontp++; }
-		*endp = '\0';
+		memmove(str, frontp, (size_t)(endp - frontp) + 2);
 	}
 
 	// Return the pointer
@@ -51,8 +50,10 @@ char *trimwhitespace(char *str)
 char *strupr(char *s)
 {
 	char *p = s;
+	if(s == NULL)
+		return NULL;
 	while(*s) {
-		*s = toupper(*s);
+		*s = (char)toupper((unsigned char)*s);
 		s++;
 	}
 	return p;
@@ -63,8 +64,10 @@ char *strupr(char *s)
 char *strlwr(char *s)
 {
 	char *p = s;
+	if(s == NULL)
+		return NULL;
 	while(*s) {
-		*s = tolower(*s);
+		*s = (char)tolower((unsigned char)*s);
 		s++;
 	}
 	return p;
