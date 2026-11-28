@@ -113,6 +113,7 @@ int get_host_by_addr(const char *ip_address, char *hostname, int maxlen, struct 
 int import_syslog(struct ipta_db_info *db, char *filename);
 void print_license(void);
 void print_usage(void);
+void print_help(void);
 
 /* dns cache prototypes */
 int dns_dump_cache(struct ipta_db_info *db);

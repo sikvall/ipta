@@ -334,6 +334,12 @@ int main(int argc, char *argv[])
 			known_flag = FLAG_SET;
 		}			
 		
+		if(!strcmp(argv[i], "--help")) {
+			print_help();
+			retval = RETVAL_OK;
+			goto clean_exit;
+		}
+
 		if(!strcmp(argv[i], "--usage")) {
 			known_flag = FLAG_SET;
 			print_usage_flag = FLAG_SET;
