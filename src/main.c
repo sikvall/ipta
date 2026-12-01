@@ -99,6 +99,8 @@ int main(int argc, char *argv[])
 	int create_table_flag = 0;
 	char *follow_file = NULL;
 	int follow_flag = 0;
+	char *interactive_file = NULL;
+	int interactive_flag = 0;
 	int create_db_flag = 0;
 	int delete_table_flag = 0;
 	int import_flag = 0;
@@ -387,6 +389,23 @@ int main(int argc, char *argv[])
 			i++;
 			continue;
 		}
+
+		if(!strcmp(argv[i], "--interactive") ||
+		   !strcmp(argv[i], "-I")) {
+			known_flag = FLAG_SET;
+			action_flag = FLAG_SET;
+			interactive_flag = FLAG_SET;
+
+			if (argc < (i + 2)) {
+				fprintf(stderr, "! Error: Interactive mode needs a file name!\n");
+				retval = RETVAL_ERROR;
+				goto clean_exit;
+			}
+
+			interactive_file = argv[i + 1];
+			i++;
+			continue;
+		}
 		
 		if(!strcmp(argv[i], "-l") || 
 		   !strcmp(argv[i], "--limit") ||
@@ -646,6 +665,11 @@ int main(int argc, char *argv[])
 			fprintf(stderr, "! Error in creating DNS table.\n");
 			goto clean_exit;
 		}
+	}
+
+	if(interactive_flag) {
+		retval = tui_run(interactive_file, flags, dns_info);
+		goto clean_exit;
 	}
 
 	if(follow_flag) {

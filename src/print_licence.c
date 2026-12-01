@@ -97,6 +97,7 @@ void print_help(void) {
 	       "  -i, --import <file>            Import iptables syslog entries from <file>\n"
 	       "  -a, --analyze                  Run traffic analysis reports on the database\n"
 	       "  -f, --follow <file>            Follow <file> in real time and print packets\n"
+	       "  -I, --interactive <file>       Open live ncursesw dashboard on <file>\n"
 	       "  -s, --scan <file>              Scan <file> from start and print packets\n"
 	       "  -c, --clear                    Clear all entries from the log table\n\n"
 	       "DATABASE OPTIONS:\n"

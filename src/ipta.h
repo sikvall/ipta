@@ -108,6 +108,7 @@ int delete_table(struct ipta_db_info *db);
 int list_tables(struct ipta_db_info *db);
 int clear_database(struct ipta_db_info *db);
 int follow(char *filename, struct ipta_flags *flags, struct ipta_db_info *dns);
+int tui_run(const char *filename, struct ipta_flags *flags, struct ipta_db_info *dns);
 char *dns_host_trim(char *s, int maxlen);
 int get_host_by_addr(const char *ip_address, char *hostname, int maxlen, struct ipta_db_info *db);
 int import_syslog(struct ipta_db_info *db, char *filename);
