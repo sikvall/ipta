@@ -67,7 +67,7 @@
 \noindent
 
 \begin{center}
-	Version 0.3.3\\[5mm] \textcopyright\ Copyright 2015--2019 Anders Sikvall\\
+	Version 0.3.4\\[5mm] \textcopyright\ Copyright 2015--2026 Anders Sikvall\\
 	http://ichimusai.org/projects/ipta\\
 	ichi@ichimusai.org
 	\newpage
@@ -255,13 +255,28 @@ modify the software and I only ask that if you make substantial
 improvements or bug fixes that you send them to me for consideration
 into the main software stream so others may benefit from this.
 
-We need to install the GNU Compiler suite (GCC) and the C development
-libs for mysql as well as the version control system git. This is done
-like this in Ubuntu:
+We need to install the GNU Compiler suite (GCC), \texttt{make}, the C
+development libraries for MySQL or MariaDB, and \texttt{ncursesw}
+development libraries (optional, for the interactive TUI mode) as well
+as \texttt{git}. On Ubuntu/Debian this can be done manually:
 
 \begin{verbatim}
-$ sudo apt-get install gcc libmysqlclient-dev git make
+$ sudo apt-get install build-essential libmysqlclient-dev \
+      libncurses-dev pkg-config git
 \end{verbatim}
+
+Alternatively, a helper script is provided in the repository root that
+detects your package manager (\texttt{apt-get}, \texttt{dnf},
+\texttt{yum}, \texttt{pacman}, or \texttt{zypper}) and installs all
+required build dependencies automatically:
+
+\begin{verbatim}
+$ ./install_prerequisites.sh
+\end{verbatim}
+
+Run \texttt{./install\_prerequisites.sh --help} for optional flags such
+as \texttt{--mariadb}, \texttt{--with-server}, \texttt{--with-docs}, or
+\texttt{-y}.
 
 \subsection{Download the source}
 
@@ -280,28 +295,53 @@ with or just compile.
 
 \subsection{Building the source and installing}
 
-You can now compile the software on you local machine by doing the following:
+The build system uses a GNU-style \texttt{./configure} script and a
+top-level \texttt{Makefile} in the project root. To configure, compile,
+run the basic smoke checks, and install on your local machine:
 
 \begin{verbatim}
-$ cd src 
-$ make all 
-$ make install
+$ ./configure
+$ make
+$ make check
+$ sudo make install
 \end{verbatim}
 
-You should by now if no errors have been shown have a local binary of
-"ipta" that you can start testing with. The last command will install
-the ipta binary under /usr/bin in your system with owner root and
-proper permissions.
+You can pass standard GNU options to \texttt{./configure}, including
+\texttt{--prefix}, \texttt{--mandir}, \texttt{--enable-debug},
+\texttt{--enable-sanitizers}, and \texttt{--enable-tui} or
+\texttt{--disable-tui}. Run \texttt{./configure --help} or
+\texttt{make help} to inspect all options and targets.
 
-The make install command will ask for your sudo password in order to
-install the binary to /usr/bin. If you do not want that you can run
-ipta straight from the src directory by just typing the following:
+By default, \texttt{make install} installs:
+\begin{itemize}
+  \item the \texttt{ipta} binary to \texttt{/usr/local/bin/ipta},
+  \item the Unix man page to \texttt{/usr/local/share/man/man1/ipta.1}, and
+  \item the full PDF manual to \texttt{/usr/local/share/doc/ipta/ipta.pdf}.
+\end{itemize}
+
+Staged installations with \texttt{DESTDIR} and clean removal via
+\texttt{sudo make uninstall} are also supported. If you prefer not to
+install system-wide, you can run \texttt{ipta} straight from the project
+root:
 
 \begin{verbatim}
 $ ./ipta <options> [arguments]
 \end{verbatim}
 
-\subsection{Making the manual}
+To create a deployable binary tarball (containing the stripped binary,
+man page, PDF manual, \texttt{LICENSE}, \texttt{README}, and a
+standalone \texttt{install.sh} script, without source code or examples)
+for deploying on another machine:
+
+\begin{verbatim}
+$ make dist-bin
+\end{verbatim}
+
+On the target host, unpack the generated
+\texttt{ipta-$<$version$>$-$<$os$>$-$<$arch$>$.tar.gz} archive and run
+\texttt{sudo ./install.sh}.
+
+\subsection{Making the manual and viewing the man page}
 
 The manual is delivered as a PDF and as a \LaTeX\ source this means
 you can compile it just like you do with the source code for the
@@ -319,11 +359,16 @@ The TeX-Live distribution is the one recommended by TeX User Group and
 is the default one in Ubuntu and others. But other \LaTeX\ can of
 course be used.
 
-Go to the manual directory and type
+From the project root directory, run:
 
 \begin{verbatim}
-$ make
+$ make manual
 \end{verbatim}
+
+(or enter the \texttt{manual/} directory and type \texttt{make}).
+A Unix man page is also included at \texttt{man/ipta.1} and installed by
+\texttt{make install}; once installed you can view it with
+\texttt{man ipta} (or locally with \texttt{man -l man/ipta.1}).
 
 This will start the make process, it will run "pdflatex ipta.tex"
 twice and build you a new pdf with the manual. Most users would
@@ -390,6 +435,22 @@ Bye.
 \end{verbatim}
 \normalsize
 
+On newer versions of MySQL (8.0 and later, as well as modern MariaDB),
+implicitly creating a user via \texttt{GRANT ... IDENTIFIED BY} is no
+longer supported. Instead, create the user explicitly with
+\texttt{CREATE USER} first and then grant privileges:
+
+\small
+\begin{verbatim}
+mysql> CREATE DATABASE ipta;
+mysql> CREATE USER 'ipta'@'localhost' IDENTIFIED BY 'ipta';
+mysql> GRANT ALL PRIVILEGES ON ipta.* TO 'ipta'@'localhost';
+mysql> FLUSH PRIVILEGES;
+mysql> quit
+Bye.
+\end{verbatim}
+\normalsize
+
 You can now verify that it works by invoking ipta to create the table 
 needed for analysis. This is done by the following command:
 
@@ -411,7 +472,8 @@ fine. If you get a message it already exists you are probably fine. If
 you get an error, check your MySQL statements again and see that you
 did create the ipta user and password is correct and so on.
 
-NOTE! If you want to use the reverse DNS option for ipta you need to also initiate this data base table by issuing this command:
+NOTE! If you want to use the reverse DNS option for ipta you need to
+also initiate this data base table by issuing this command:
 
 \begin{verbatim}
 $ ipta --dns-create-table
@@ -734,8 +796,6 @@ To avoid this you should take care to not log packets for an
 established SSH session if that is how you are running ipta, or DNS
 queries if you are using the \texttt{--rdns} switch.
 
-
-
 \section{Usage and Syntax}
 
 This tool is used to parse log files from syslogd regarding IP-tables
@@ -752,10 +812,10 @@ that you already have in your logs. If you import the same file over
 you would skew the results as you would have twice the entrys for the
 same packets being logged.
  
-You can change the settings for the database in the ipta-system
-configuration file in your home folder. It should be called .ipta-conf
-and will be read upon start to find your database names, passwords
-etc. 
+You can change the settings for the database in the ipta
+configuration file in your home folder. It should be called
+\texttt{.ipta} and will be read upon start to find your database names,
+passwords, and default flags.
 
 \subsection{Options}
 
@@ -790,7 +850,7 @@ This is a mode switch and tells ipta to do the automatic analysis
 that's built in to the software. The output is sent to standard
 output. \\\hline
 
-\texttt{-f, --folow $<$file$>$} & 
+\texttt{-f, --follow $<$file$>$} & 
 
 This changes the behaviour of ipta into a real-time analyzer. It will
 follow the log file and any new packets that are logged will be
@@ -802,6 +862,20 @@ This is useful for real-time monitoring of any logged packets. It will
 not affect the database in any way or store any data so all the
 switches and parameters dealing with that has no effect when this mode
 is employed.\\\hline
+
+\texttt{-I, --interactive $<$file$>$} &
+
+Opens a full-screen interactive \texttt{ncursesw} dashboard on
+\texttt{$<$file$>$} that loads existing log entries and continuously
+updates live tables (Top Source IPs, Top Targeted Ports, Port Scanners,
+/24 Subnets, Actions/Protocols/Interfaces, packet rate sparkline, and a
+live packet stream) as the log progresses, including across log
+rotations. See Section~\ref{sec:interactive} for keybindings.\\\hline
+
+\texttt{-s, --scan $<$file$>$} &
+
+Scans \texttt{$<$file$>$} from the beginning to end-of-file and prints
+all matching packets in the same tabular format as \texttt{--follow}.\\\hline
 
 \texttt{-ai, --analyze-interactive} & \hilight{Not yet implemented.}
 In the future this will allow you to open a shell and put custom
@@ -853,34 +927,39 @@ Use the table named "table" instead of the default one or the one in
 the configuration file. The default table name that ipta works with
 would be "logs".\\\hline
 
+\texttt{-cd, --create-db} &
+
+Create the configured database and grant privileges on it to the
+configured database user (requires administrative MySQL privileges).\\\hline
+
 \texttt{-lt, --list-tables} & 
 
 List all the tables in the database ipta is using. This is useful if
 you work through different tables and want to list their
 names.\\\hline
 
-\texttt{-dt, --delete-table $<$table$>$} & 
+\texttt{-dt, --delete-table} & 
 
-Remove any unwanted "table" from the database. The table and all
-information is erased. This can not be undone.\\\hline
+Drop the currently selected log table (default \texttt{logs}, or the
+table chosen via \texttt{-t} / \texttt{--db-table}) from the database.
+The table and all information are erased; this cannot be undone.\\\hline
 
-\texttt{-da, --delete-all-tables} & 
+\texttt{-da, --delete-all-tables} & \hilight{Not yet implemented.}
 
 Remove all tables from the database. This will unceremoniously delete
 all the data in the ipta database.\\\hline
 
-\texttt{-ct, --create-table [name]} & 
+\texttt{-ct, --create-table} & 
 
-Create a new ipta table. This could be the default table or you can
-supply an argument to give the new table a different name. \\\hline
+Create the log table in the database (default \texttt{logs}, or the
+table chosen via \texttt{-t} / \texttt{--db-table}). \\\hline
 
-\texttt{-s, --save-db} & 
+\texttt{--save-db} & 
 
 \hilight{Not yet implemented.} This option will write out a
-configuration file to the user's home directory named .ipta with the
-current settings. By providing configuration of database name, user,
-password and table to use as default these setting will be written to
-a file and used as default settings next time you run ipta.\\\hline
+configuration file to the user's home directory named \texttt{.ipta}
+with the current settings. (Note: \texttt{-s} is used by
+\texttt{--scan}.)\\\hline
 \end{longtable}
 \normalsize
 
@@ -900,13 +979,13 @@ record exist, the IP address will be shown instead. The --rdns flag
 will sometimes give you good information about the host sending the
 packets.\\\hline
 
-\texttt{-l, --limit $<$num$>$} & 
+\texttt{-l, --limit, --lines $<$num$>$} & 
 
 The standard number of lines presented in the analyzer module of ipta
 is 10 lines per analyzer submodule. With this parameter you can change
-that to $<$num$>$ lines instead of the default.\\\hline
+that to $<$num$>$ lines (1--1000) instead of the default.\\\hline
 
-\texttt{--license} & 
+\texttt{--license, --licence} & 
 
 Print the license information to standard output. The license is a
 modified version of the MIT license giving you the right to do
@@ -916,23 +995,23 @@ attribution.\\ \hline
 \texttt{--no-header} & 
 
 This switch removes the headers from the output when the
-\texttt{--follow} mode is being employed.\\\hline
+\texttt{--follow} or \texttt{--scan} mode is being employed.\\\hline
 
-\texttt{--no-counter, -C} & 
+\texttt{-C, --no-count, --no-counter} & 
 
-Removes the line counter in front of the lines in \texttt{--follow}
-mode.\\\hline
+Removes the line counter in front of the lines in \texttt{--follow} and
+\texttt{--scan} mode.\\\hline
 
-\texttt{--no-local} & 
+\texttt{--no-lo, --no-local} & 
 
-This switch removes the local inteface "lo" from the statistics when
-interpreting the data in the analyzer mode.\\\hline
+This switch removes the local inteface "lo" from the statistics and
+live output.\\\hline
 
 \texttt{--no-accept} & 
 
 This switch removes all packets marked with the action "ACCEPT" from
-the analyzer output and focuses the analysis on the dropped and
-invalid packets.\\\hline
+the analyzer, follow, scan, and interactive output and focuses on the
+dropped and invalid packets.\\\hline
 \end{longtable}
 
 \subsubsection{DNS Cache switches}
@@ -942,20 +1021,20 @@ invalid packets.\\\hline
 \hline
 \textbf{DNS Cache options} & \textbf{Description}\\ \hline
 	
-\texttt{--ttl <hours>} & 
+\texttt{--ttl, --dns-ttl $<$hours$>$} & 
 
 This switch sets the number of hours for
 the entries in the DNS cache to be considered valid. The default (no
-switch given) is 14 days. That's a pretty long time but most IP:s
-reverse DNS changes very seldom. Using this switch you can set the
-maximum allowed time before they have to refresh to \texttt{<hours>}
-instead of the default which is 336 hours. \\\hline
+switch given) is 14 days (336 hours). Using this switch you can set the
+maximum allowed age before entries are refreshed or pruned to
+\texttt{$<$hours$>$}. \\\hline
 
-\texttt{--dns-prune} & 
+\texttt{-dp, --dns-prune} & 
 
 Remove all entries in the system that are older
 than the dns ttl which is default 14 days (336 hours). If you want to
-change the ttl you can combine this with the \texttt{--dns-ttl} switch
+change the ttl you can combine this with the \texttt{--ttl} /
+\texttt{--dns-ttl} switch
 in order to use a longer or shorter time to live for the entries.
 \\\hline
 
@@ -966,7 +1045,7 @@ Default the table is simply called "dns" but you can override this by
 using the switch to change th name of the dns table or set it in the
 configuration file. \\\hline
 
-\texttt{--dns-table [table]} & 
+\texttt{--dns-table $<$table$>$} & 
 
 Change from the default database table
 "dns" to a new one for this run. Don't forget it must be created with
@@ -988,10 +1067,13 @@ further analysis.\\\hline
 \hline
 \textbf{Miscellaneous} & \textbf{Description}\\ \hline
 
-\texttt{--license} &
+\texttt{--help} &
+Print a complete summary of all command-line options and exit.\\\hline
+
+\texttt{--license, --licence} &
 Print the license and then exit.\\\hline
 
-\texttt{--version} &
+\texttt{-v, --version} &
 Print version information then exit.\\\hline
 
 \texttt{--usage} &
@@ -1249,7 +1331,73 @@ This can be used together with other system tools to produce blocking lists or o
 
 An example of this is to produce a blocking file for those who are attempting to connect on a port you suspect is for hacking such as port 23 (telnet) which you are not using.
 
-By running \texttt{ipta --scan <logfile> | grep " 23 TCP"} you may find all attempts on port 23 for example.
+By running \texttt{ipta --scan $<$logfile$>$ | grep " 23 TCP"} you may find all attempts on port 23 for example.
+
+\section{Interactive mode}
+\label{sec:interactive}
+
+Interactive mode provides a full-screen \texttt{ncursesw} live dashboard
+(similar in spirit to \texttt{htop} or \texttt{iftop}) that continuously
+updates aggregate tables and a live packet stream as your iptables
+syslog file grows. Unlike \texttt{--analyze}, interactive mode computes
+its statistics in memory and does not require a running MySQL server.
+
+Start interactive mode with \texttt{-I} or \texttt{--interactive}:
+
+\begin{verbatim}
+$ ipta -I /var/log/iptables.log
+\end{verbatim}
+
+On startup, \texttt{ipta} loads existing entries from the log file so
+tables are populated immediately, and then monitors the file with Linux
+\texttt{inotify} and \texttt{poll()} for newly logged packets. If
+\texttt{logrotate} truncates or replaces the file, interactive mode
+automatically reopens it without interruption.
+
+\subsection{Views and displays}
+
+The top banner displays the active view, file path, uptime, recent
+packet rate (\texttt{pkt/s}), a 60-second packet-rate sparkline, and a
+live summary of total packets by action (\texttt{DROP},
+\texttt{INVALID}, \texttt{CBLK}, \texttt{ACCEPT}) plus unique IPs and
+\texttt{/24} subnets.
+
+Four switchable views are available:
+\begin{enumerate}
+  \item \textbf{Overview} (key \texttt{1}): Top Source IPs and Top
+        Targeted Ports side by side (with inline bar graphs), above a
+        live packet stream.
+  \item \textbf{Scanners \& Subnets} (key \texttt{2}): Vertical port
+        scanners ranked by unique destination ports probed, alongside
+        Top \texttt{/24} CIDR subnets and the live stream.
+  \item \textbf{Breakdown} (key \texttt{3}): Share histograms for
+        Actions, Protocols, and Interfaces above the live stream.
+  \item \textbf{Full-Screen Stream} (key \texttt{4}): Scrollable view of
+        the 512 most recent packets.
+\end{enumerate}
+
+\subsection{Interactive keybindings}
+
+\scriptsize
+\begin{longtable}{|p{.28\textwidth}|p{.67\textwidth}|}
+\hline
+\textbf{Key} & \textbf{Action}\\\hline
+\texttt{q}, \texttt{Ctrl-C} & Quit interactive mode and restore the terminal.\\\hline
+\texttt{p}, \texttt{Space} & Pause or resume live updates.\\\hline
+\texttt{1}--\texttt{4}, \texttt{Tab} & Switch between the four dashboard views.\\\hline
+\texttt{Up/Down}, \texttt{j/k}, \texttt{PgUp/PgDn}, \texttt{g/G} & Scroll through buffered packets in View 4 (Full-Screen Stream).\\\hline
+\texttt{s} & Cycle Top Source IPs sort order (Denied, Total, Unique Ports, Most Recent).\\\hline
+\texttt{r} & Toggle asynchronous background reverse DNS lookups (does not freeze the UI).\\\hline
+\texttt{a} & Toggle displaying \texttt{ACCEPT} packets (reloads log file).\\\hline
+\texttt{l} & Toggle filtering loopback (\texttt{lo}) traffic (reloads log file).\\\hline
+\texttt{c} & Clear all in-memory counters and the stream buffer while continuing to tail.\\\hline
+\texttt{?} & Toggle the in-screen keybinding help overlay.\\\hline
+\end{longtable}
+\normalsize
+
+Interactive mode is automatically enabled when \texttt{./configure}
+detects \texttt{ncursesw} development libraries (and can be explicitly
+controlled with \texttt{--enable-tui} or \texttt{--disable-tui}).
 
 \section{Configuration file}
 
@@ -1285,6 +1433,9 @@ db\_name & Sets the database name to use, default is "ipta".\\\hline
 db\_table & Sets the name of the table to use, default is
 "logs".\\\hline
 
+dns\_table & Sets the name of the DNS cache table to use, default is
+"dns".\\\hline
+
 rdns & Takes 'yes' or 'no' depending on if you wish to use reverse DNS
 lookups as default or not. Omitted no reverse DNS lookup is
 performed.\\\hline
@@ -1318,12 +1469,13 @@ db_user = ipta
 db_pass = ipta
 db_name = ipta
 db_table = logs
+dns_table = dns
 
 # Flags
 show-lo = no
 header = yes
 counter = yes
-rdwn = yes
+rdns = yes
 
 # End
 \end{verbatim}
@@ -1333,38 +1485,62 @@ You may copy and paste this to your init file.
 
 \section{Database format}
 
-\hilight{Coming in next release}
+When initialized with \texttt{--create-table}, \texttt{ipta} creates
+the log table (default \texttt{logs}) with the following schema:
+
+\scriptsize
+\begin{verbatim}
+CREATE TABLE logs (
+    id        INT(11) PRIMARY KEY NOT NULL AUTO_INCREMENT,
+    timestamp TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    if_in     VARCHAR(10) DEFAULT NULL,
+    if_out    VARCHAR(10) DEFAULT NULL,
+    src_ip    INT(10) UNSIGNED DEFAULT NULL,
+    src_prt   INT(10) UNSIGNED DEFAULT NULL,
+    dst_ip    INT(10) UNSIGNED DEFAULT NULL,
+    dst_prt   INT(10) UNSIGNED DEFAULT NULL,
+    proto     VARCHAR(10) DEFAULT NULL,
+    action    VARCHAR(10) DEFAULT NULL,
+    mac       VARCHAR(41) DEFAULT NULL
+);
+\end{verbatim}
+\normalsize
+
+IPv4 addresses are stored in compact unsigned 32-bit integer form using
+MySQL's \texttt{INET\_ATON()} on import and formatted back with
+\texttt{INET\_NTOA()} during analysis.
+
+When initialized with \texttt{--dns-create-table}, the DNS cache table
+(default \texttt{dns}) uses the following schema:
+
+\scriptsize
+\begin{verbatim}
+CREATE TABLE dns (
+    ip   INT(10) UNSIGNED PRIMARY KEY NOT NULL,
+    host VARCHAR(256) DEFAULT NULL,
+    ttl  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+\end{verbatim}
+\normalsize
 
 \section{DNS Cache functions}
 
-\hilight{To be implemented in next release.}
+The built-in DNS caching function saves repeated reverse lookups by
+first querying the local MySQL \texttt{dns} table and only invoking the
+operating system resolver when no record exists or when the cached entry
+is older than the configured TTL.
 
-The built-in DNS caching function will save you a number of lookups as
-it will first query the local database and only if the TTL has expired
-or if there is no record of the IP again will the operating system be
-queried to do a reverse DNS lookup on the IP number.
+The default time to live is 14 days (336 hours). You can change this on
+the command line with \texttt{--ttl $<$hours$>$} (or
+\texttt{--dns-ttl $<$hours$>$}), which applies to both reverse lookups
+and cache pruning via \texttt{--dns-prune} (\texttt{-dp}).
+Use \texttt{--dns-create-table} once to create the table,
+\texttt{--dns-table $<$name$>$} to choose an alternate table name, and
+\texttt{--dns-dump} to inspect cached IP-to-hostname mappings.
 
-This save a large number of unnecessary requests but it also
-introduces the risk that we show old information to the user.
-Therefore a time to live should be used so that when we have old
-records we will still query the DNS subsystem rather than pulling old
-names out of our proverbial hat.
-
-The defalt time to live is 14 days. While this is quite okay for most
-cases it may not work well if you have a lot of dynamically assigned
-names to IP addresses (although it is rarer, the reverse is much more
-common) you can modify this by using \texttt{--dns-cache-ttl <hours>}
-to expire it faster or slower.
-
-14 days equals 336 hours anyhow and anything from sayt 6 hours to 900
-hours should be pretty sane to use here. Using a ttl of 0 means the
-records will never expire. However they can be removed manually by
-using the \texttt{--dnsc-clear} switch that will remove all records
-irregardless of their time to live.
-
-You can also clear the entire DNS cache by issuing the option
-\texttt{--dns-cache-clear} of course. This will remove all entries
-from the dns cache and start caching things anew.
+\hilight{Note:} A CLI flag to clear the entire DNS cache table
+(\texttt{--dns-clear}) is planned for a future release (the underlying
+database function is already implemented).
 
 \subsection{Using BIND for local cache}
 
