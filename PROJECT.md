@@ -1,100 +1,110 @@
-# ipta — Project State & Handoff Notes
+# ipta — Project State, Roadmap & Proposals
 
-**Last updated:** 2026-11-29  
+**Last updated:** 2026-12-02  
 **Repository:** `/home/anders/dev/ipta`  
-**Branch:** `dev` (HEAD at `f21d500`)
+**Branch:** `master` (tagged `v0.3.4`, version `Release-V0.3.4`)
 
 ## Overview
 
-`ipta` is a C + MySQL analyzer and real-time follower for Linux `iptables` syslog output (`IPT: ` marker).
+`ipta` is a C + MySQL/MariaDB analyzer, real-time log follower, and interactive `ncursesw` dashboard for Linux `iptables` syslog output (`IPT: ` marker).
 
-## Completed Work (Bug Hunt & Fixes)
+---
 
-All 29 bugs identified across `src/` have been fixed:
+## Completed Work
 
-- **Headers & String Utilities (`src/ipta.h`, `src/libfuncs.h`, `src/libfuncs.c`)**
-  - Added header include guards; removed stray semicolon in `ACTION_IMPORT`.
-  - Updated `HOSTNAME_MAX_LEN` to `NI_MAXHOST`, added `ttl` to `struct ipta_db_info`, added `is_valid_sql_identifier()`, and updated `dns_cache_get()` to take explicit buffer size and `int ttl`.
-  - Fixed 1-byte buffer overflow in `trimwhitespace()` on all-whitespace strings, added `NULL` guards to `strupr()`/`strlwr()`, and cast `char` to `(unsigned char)` for `<ctype.h>` calls.
-- **INI Config Parser (`src/cfg2.h`, `src/cfg2.c`, `src/cfg2-test.c`)**
-  - Fixed `cfg_free()` zeroing `sizeof(pointer)` instead of `sizeof(*st)` and leaking cache/entry buffers on 0-key configs.
-  - Fixed `cfg_hash_get()` to use FNV-1a prime `0x01000193u` and added `strcmp()` verification to prevent hash-collision mismatches.
-  - Fixed heap out-of-bounds read in `cfg_value_escape()` for trailing `\\\n`.
-  - Fixed `cfg_parse_buffer()` to handle leading blank lines, CRLF, and final lines without trailing `\n` using `memchr` (no buffer mutation).
-  - Fixed `cfg_value_set()` `NULL` check and in-place mutation of string literals; fixed leaks on `realloc`/`fread` failure.
-- **Database Maintenance (`src/db_maintenance.c`)**
-  - Added `is_valid_sql_identifier()`, backtick-quoted SQL identifiers, and `mysql_real_escape_string()` escaping.
-  - Fixed `open_db()` leaking the MySQL connection when `USE` fails.
-  - Fixed `create_db()` calling `open_db()` before database creation and unquoted password in `GRANT` (now connects without `USE`, then runs `CREATE DATABASE`, `CREATE USER IF NOT EXISTS`, `GRANT`, `FLUSH PRIVILEGES`).
-  - Fixed `clear_database()` leaking `query`; added `NULL` checks on `mysql_store_result()`.
-- **DNS Cache (`src/dns_cache.c`, `src/dns_cache-test.c`)**
-  - Removed all `mysql_error(NULL)` crashes on connection failure.
-  - Fixed `dns_cache_get()` buffer overflow (`VARCHAR(256)` into 256-byte buffer) and `NULL` row dereference.
-  - Fixed `dns_cache_delete_table()` SQL (`DELETE * FROM` -> `DROP TABLE`) and implemented `dns_cache_clear_table()` (`DELETE FROM`).
-  - Fixed `dns_dump_cache()` returning `RETVAL_OK` on query failure and crashing on `NULL` columns.
-  - Escaped query strings and changed `INTERVAL '%d' HOUR` to `INTERVAL %d HOUR`.
-- **Reverse DNS, Follow, Importer & Analyzer (`src/gethostbyaddr.c`, `src/follow.c`, `src/import-syslog.c`, `src/analyze.c`)**
-  - `gethostbyaddr.c`: Fixed `dns_host_trim()` missing NUL-termination; added `NI_NAMEREQD` to `getnameinfo()`; checked `inet_pton()`; used `db->ttl` instead of hardcoded `"300"`; replaced unsafe `strncpy`/`sprintf` with `snprintf`.
-  - `follow.c`: Fixed `DST=` rDNS fallback overwriting `src_hostname`; guarded `fclose(logfile)` against `NULL`; replaced crash-prone `strtok` loop with safe `strstr` + `\r\n` stripping; stopped clobbering `retval` on rDNS misses.
-  - `import-syslog.c`: Eliminated overlapping `sprintf(query_string, "%s...", query_string, ...)` UB and `QUERY_STRING_SIZE` buffer overflow with tracked offset + early batch flushing; escaped all string fields; emitted `NULL` for empty/invalid ports (MySQL strict mode); reused `open_db()` and `getline()` buffer; fixed inserted record counter.
-  - `analyze.c`: Fixed 5 early returns leaking `query` and `con`; guarded `row[i]` and `mysql_store_result()` against `NULL`; updated `GROUP BY` queries for `ONLY_FULL_GROUP_BY` compliance; wired `flags->no_lo` and `flags->no_accept`.
-- **CLI, Usage & Build (`src/main.c`, `src/print_licence.c`, `src/Makefile`)**
-  - `main.c`: Fixed config loop `break` -> `continue`; fixed `analyzer limit` matching trimmed key; guarded `NULL` config values; fixed `dns_info` allocation check and propagated final DB settings + `dns_ttl` to `dns_info`; fixed `--dns-table` out-of-bounds `argv[i+2]` and missing `known_flag`/`i++`; fixed inverted `create_db()` error check; wired `--delete-table` to `delete_table()`; replaced unbounded `scanf` in `--db-pass-i` with echo-disabled `fgets()`; fixed `--version` exit; accepted both `--license` and `--licence`; removed duplicate `--db-name` block; freed `st`.
-  - `print_licence.c`: Fixed missing `\n\n` in `print_usage()` (`print_license()` left untouched per license terms).
-  - `Makefile`: Moved `-L ${libs}` to link lines, fixed `dns_cache-test` prerequisites, updated `headers`, and switched `clean` to `rm -f`.
+### 1. Bug Hunt & Security/Stability Fixes (`v1.0.0` / `Release-V0.3.4`)
+All 29 bugs identified across `src/` were resolved:
+- **Headers & String Utilities (`src/ipta.h`, `src/libfuncs.h`, `src/libfuncs.c`):** Added include guards; fixed `ACTION_IMPORT` macro; switched `HOSTNAME_MAX_LEN` to `NI_MAXHOST`; added `ttl` to `struct ipta_db_info`; added `is_valid_sql_identifier()`; updated `dns_cache_get()` to take explicit buffer size and `int ttl`; fixed 1-byte buffer overflow in `trimwhitespace()` on all-whitespace strings; added `NULL` guards and `(unsigned char)` casts for `<ctype.h>` calls.
+- **INI Config Parser (`src/cfg2.h`, `src/cfg2.c`, `src/cfg2-test.c`):** Fixed `cfg_free()` zeroing `sizeof(pointer)` instead of `sizeof(*st)` and leaking 0-key allocations; replaced broken hash (`hash *= hash`) with FNV-1a prime `0x01000193u` + `strcmp()` verification; fixed heap OOB read in `cfg_value_escape()` on trailing `\\\n`; handled leading blank lines, CRLF, and final lines without `\n` via `memchr`; fixed `cfg_value_set()` `NULL` check and string-literal mutation; fixed `realloc`/`fread` leaks.
+- **Database Maintenance (`src/db_maintenance.c`):** Added SQL identifier validation, backtick quoting, and `mysql_real_escape_string()`; fixed `open_db()` connection leak on failed `USE`; fixed `create_db()` connecting without `USE` and using `CREATE USER IF NOT EXISTS` + `GRANT` + `FLUSH PRIVILEGES`; fixed `clear_database()` query leak; guarded `mysql_store_result()`.
+- **DNS Cache & Reverse DNS (`src/dns_cache.c`, `src/dns_cache-test.c`, `src/gethostbyaddr.c`):** Removed all `mysql_error(NULL)` crashes; fixed `dns_cache_get()` buffer overflow and `NULL` row crash; fixed `dns_cache_delete_table()` (`DROP TABLE`) and implemented `dns_cache_clear_table()` (`DELETE FROM`); fixed `dns_dump_cache()` error retval and `NULL` column crashes; fixed `dns_host_trim()` missing NUL-termination; added `NI_NAMEREQD`, `inet_pton()` check, and `db->ttl` usage.
+- **Follow, Importer & Analyzer (`src/follow.c`, `src/import-syslog.c`, `src/analyze.c`):** Fixed `DST=` rDNS fallback clobbering `src_hostname`, `fclose(NULL)`, and crash-prone `strtok` loops; eliminated overlapping `sprintf()` UB and buffer overflow in `import_syslog()`, escaped log fields, emitted `NULL` for empty/invalid ports, reused `open_db()`/`getline()` buffer, and reported accurate inserted record counts; fixed 5 leaks in `analyze()`, guarded `NULL` columns, made queries `ONLY_FULL_GROUP_BY`-compliant, and wired `--no-lo`/`--no-accept`.
+- **CLI & Usage (`src/main.c`, `src/print_licence.c`):** Fixed config loop `break` → `continue`, `analyzer limit` trimmed key check, `NULL` config value handling, `dns_info` calloc check and propagation of final DB settings + TTL, `--dns-table` out-of-bounds `argv[i+2]`, inverted `create_db()` check, wired `--delete-table`, echo-disabled `fgets()` for `--db-pass-i`, `--version` exit, `--licence` alias, duplicate `--db-name` removal, `free(st)`, `print_usage()` newline, and added `print_help()` (`--help`).
 
-- **Help, Build System & Prerequisites (commits `290e630`, `a618e69`, `f21d500`)**
-  - Added `print_help()` and `--help` CLI option listing all supported actions, options, aliases, and defaults.
-  - Moved `src/Makefile` to project root `Makefile` with `build/` object/auto-dependency directory (`-MMD -MP`) and modern GNU targets (`all`, `debug`, `tests`, `check`, `manual`/`docs`, `strip`, `install`/`install-strip` with `DESTDIR`/`PREFIX`, `uninstall`, `clean`, `distclean`, `dist`, `help`).
-  - Added GNU-style `./configure` script probing compiler, tools, and MySQL/MariaDB client flags into `config.mk`.
-  - Added `install_prerequisites.sh` supporting `apt-get`, `dnf`/`yum`, `pacman`, and `zypper` with `--mysql`, `--mariadb`, `--with-server`, `--with-docs`, and `-y`/`--yes`.
+### 2. Build System, Prerequisites, Documentation & Packaging
+- **GNU-Style `./configure` & Root `Makefile`:**
+  - Moved `src/Makefile` to top-level `Makefile` with `build/` object/auto-dependency directory (`-MMD -MP`).
+  - Added `./configure` probing compiler, tools, MySQL/MariaDB client flags, and optional `ncursesw` (`--prefix`, `--bindir`, `--mandir`, `--docdir`, `--enable-debug`, `--enable-sanitizers`, `--enable-tui`/`--disable-tui`, `--with-mysql-*`).
+  - Added modern GNU targets: `all`, `debug`, `tests`, `check`, `manual`/`docs`, `strip`, `install`/`install-strip` (binary + man page + PDF manual with `DESTDIR`/`PREFIX`), `uninstall`, `clean`, `distclean`, `dist` (source tarball), `dist-bin`/`bindist` (deployable binary tarball with stripped binary, man page, PDF, `LICENSE`, `README`, and standalone `install.sh` — no source/examples), and `help`.
+- **Prerequisites Installer (`install_prerequisites.sh`):** Supports `apt-get`, `dnf`/`yum`, `pacman`, and `zypper` for compiler toolchain, MySQL/MariaDB client dev libs, `ncursesw`, and optional `--with-server` / `--with-docs` / `-y`.
+- **Unix Man Page (`man/ipta.1`):** Section-1 man page covering all options, interactive mode keybindings, `~/.ipta` config format, log format, exit codes, examples, and logging-loop notes.
+- **Changelog (`CHANGELOG.md`):** Documented full release and development history.
+
+### 3. Interactive `ncursesw` Live Dashboard (`-I` / `--interactive <file>`)
+- **Shared Log Parser (`src/logparse.h`, `src/logparse.c`):** Non-destructive `parse_ipt_line()` extracting syslog timestamp (`HH:MM:SS`), action, interfaces, MAC, IPv4 addresses, protocol, and ports.
+- **Interactive Dashboard (`src/tui.c`):**
+  - Pre-loads existing entries and live-tails via `poll()` + Linux `inotify` (~250 ms refresh), seamlessly handling `logrotate` (inode change or file truncation).
+  - Bounded open-addressed in-memory hash tables (IPs, targeted ports, `/24` subnets, actions, protocols, interfaces) + 512-packet ring buffer + 60-second sliding rate sparkline (`▁▂▃▄▅▆▇█`).
+  - 4 interactive views (`1`–`4` / `Tab`): Overview (Top IPs + Top Ports + Stream), Port Scanners & `/24` Subnets, Actions/Protocols/Interfaces Breakdown, and Full-Screen scrollable Stream (`Up`/`Down`/`j`/`k`/`PgUp`/`PgDn`/`g`/`G`).
+  - UTF-8 eighth-block bars (`█▉▊▋▌▍▎▏`) with automatic ASCII `#` fallback, semantic colors (`NO_COLOR`-aware), narrow-terminal stacking (`< 96` cols), `KEY_RESIZE`, and signal-safe `endwin()`.
+  - Non-blocking background `pthread` reverse DNS resolver (`r`), live filters (`a` accept, `l` loopback), sort cycling (`s`), pause (`p`/`Space`), reset (`c`), and help overlay (`?`).
+  - Graceful fallback error message when compiled with `--disable-tui`.
 
 ## Verification Status
 
-- **Done (Mock MySQL + Sanitizers):** Compiled all C sources with `-Wall -Wextra -Werror -fsanitize=address,undefined` against a mock `mysql.h` and ran unit/CLI tests with zero ASan/UBSan/leak findings.
-- **Done (Real `libmysqlclient` Build & Smoke Checks):** Built `ipta`, `build/dns_cache-test`, and `build/cfg2-test` cleanly with `./configure && make -j4 all tests check` (including debug+sanitizer build and staged `make install`/`uninstall`).
-- **Not Yet Done (Live MySQL Server):** Live-database integration tests (`--create-db`, `--create-table`, `--import`, `--analyze`, `--dns-*`, `build/dns_cache-test`) still need to be run against a running MySQL/MariaDB server.
+- **Done:**
+  - Full ASan+UBSan unit/CLI suite against mock MySQL (0 warnings, 0 leaks).
+  - Real `libmysqlclient` + `ncursesw` build under `-Wall -Wextra -Werror` (both `--enable-tui` with ASan/UBSan and `--disable-tui` fallback).
+  - Real pseudo-TTY test of `./ipta -I <file>` verifying live `inotify` append, simulated `logrotate` inode switch, all 4 views, scrolling, pause, help overlay, clear, and clean exit with 0 ASan/UBSan/LeakSanitizer findings.
+  - `groff -man -Tutf8 -ww -z man/ipta.1` and `man --warnings -l man/ipta.1`: 0 warnings.
+  - Staged `DESTDIR` `make install`/`uninstall` (binary + man page + PDF) and `make dist-bin` tarball unpack + `./install.sh` deploy/uninstall verified end-to-end.
+- **Not Yet Done:**
+  - Live-database smoke tests (`--create-db`, `--create-table`, `--import`, `--analyze`, `--dns-*`, `build/dns_cache-test`) against a running MySQL/MariaDB server.
 
-## Planned Improvements — New & Enhanced Analyses
+---
 
-### 1. Immediate New Analyses (No Schema Changes Needed)
+## Remaining Proposals & Planned Improvements
 
-- **Executive Summary Banner (Top of Report):** Show total rows analyzed, unique source IPs, unique targeted ports, and action breakdown (`ACCEPT`, `DROP`, `INVALID`, `CBLK`, etc.) with counts and percentages before the detail tables.
-- **Vertical Port-Scan Detector (Single IP → Many Ports):** Group denied traffic by `src_ip` ranked by `COUNT(DISTINCT dst_prt)` (e.g. `HAVING COUNT(DISTINCT dst_prt) >= 3`), showing total packets, unique destination ports, and port range (`MIN`/`MAX`) so broad probes aren't hidden below `--limit`.
-- **Top Offending Source IPs (Aggregated Across All Ports):** Group strictly by `src_ip` with total denied packets, `COUNT(DISTINCT dst_prt)`, and `GROUP_CONCAT(DISTINCT action)` to surface the noisiest attackers overall.
-- **`/24` Subnet / CIDR Aggregation:** Group by `INET_NTOA(src_ip & 0xFFFFFF00)` with `COUNT(DISTINCT src_ip)` and total hits to detect distributed botnets/scanners and help generate `CBLK` CIDR block rules.
-- **Targeted Port Diversity (Upgrade Query 3, Retire Redundant Query 6):** Add `COUNT(DISTINCT src_ip)` to "Most denied ports" to distinguish single-host spam from broad multi-source campaigns, and replace redundant Query 6.
-- **Outbound / Egress Traffic Report (`if_out <> ''`):** Add a dedicated outbound summary (especially denied outbound packets and top external `dst_ip:dst_prt` targets) to catch misconfigured services, blocked egress, or C2 beaconing.
-- **MAC-Level / LAN Anomaly Report:** Group by source MAC substring with `COUNT(DISTINCT src_ip)` on LAN interfaces to spot IP spoofing vs. gateway traffic.
+### A. New & Enhanced Database Analyses
 
-### 2. High-Value Analyses (Importer + Schema Upgrades)
+#### A1. Immediate Analyses (No Schema Changes Needed)
+- **Executive Summary Banner:** Top-of-report overview showing total rows analyzed, unique source IPs, unique targeted ports, and action breakdown (`ACCEPT`, `DROP`, `INVALID`, `CBLK`, etc.) with counts and percentages.
+- **Vertical Port-Scan Detector (Single IP → Many Ports):** Group denied traffic by `src_ip` ranked by `COUNT(DISTINCT dst_prt)` (e.g., `HAVING COUNT(DISTINCT dst_prt) >= 3`), showing total hits, unique ports probed, and min–max port range.
+- **Top Offending Source IPs (Aggregated Across All Ports):** Group strictly by `src_ip` with total denied packets, `COUNT(DISTINCT dst_prt)`, and `GROUP_CONCAT(DISTINCT action)`.
+- **`/24` Subnet / CIDR Aggregation:** Group by `INET_NTOA(src_ip & 0xFFFFFF00)` with `COUNT(DISTINCT src_ip)` and total hits to detect coordinated scanners and assist `CBLK` rule generation.
+- **Targeted Port Diversity (Upgrade Query 3, Retire Redundant Query 6):** Add `COUNT(DISTINCT src_ip)` to "Most denied ports" and remove redundant Query 6.
+- **Outbound / Egress Traffic Report (`if_out <> ''`):** Dedicated outbound summary (especially denied outbound packets and top external `dst_ip:dst_prt` destinations).
+- **MAC-Level / LAN Anomaly Report:** Group by source MAC substring with `COUNT(DISTINCT src_ip)` on LAN interfaces.
 
-- **Real Syslog Timestamp Parsing → Time-Series & Burst Detection:**
-  - Parse the syslog timestamp in `src/import-syslog.c` instead of using import-time `CURRENT_TIMESTAMP`.
-  - Add an hourly/daily ASCII traffic histogram to visualize attack windows.
-  - Add burst/flood detection (top packets-per-minute windows per `src_ip`) to separate brute-force floods from slow scans.
-  - Add time-range filters (`--since`, `--until`, `--last 24h`).
-- **TCP Flags (`tcp_flags` column):** Parse `SYN`, `ACK`, `FIN`, `RST`, `PSH`, `URG`, `ECE`, `CWR` to detect stealth scans (FIN-only, XMAS, NULL, `SYN+FIN`) and distinguish SYN floods from unsolicited ACK/RST backscatter.
+#### A2. Importer + Schema-Backed Analyses
+- **Syslog Timestamp Parsing → Time-Series & Burst Detection:** Parse syslog timestamps (`Mon DD HH:MM:SS`) in `src/import-syslog.c` instead of storing import-time `CURRENT_TIMESTAMP`, enabling hourly/daily distributions, burst/flood detection, and `--since`/`--until`/`--last 24h` filters.
+- **TCP Flags (`tcp_flags` column):** Parse `SYN`, `ACK`, `FIN`, `RST`, `PSH`, `URG`, `ECE`, `CWR` to detect stealth scans (FIN-only, XMAS, NULL, `SYN+FIN`) and separate SYN floods from backscatter.
 - **ICMP Type & Code (`TYPE=`, `CODE=`):** Distinguish ping sweeps (`TYPE=8`) from destination-unreachable floods (`TYPE=3`) or redirects (`TYPE=5`).
-- **Packet Length (`LEN=`):** Track `SUM(pkt_len)` and `AVG(pkt_len)` alongside packet counts to identify volumetric and UDP amplification attacks.
+- **Packet Length (`LEN=`):** Track `SUM(pkt_len)` and `AVG(pkt_len)` to spot volumetric/UDP amplification attacks.
 
-### 3. Performance, Reporting & UX Improvements
+#### A3. Performance, Reporting & Code Reuse
+- **Database Indexes (`src/db_maintenance.c`):** Add secondary indexes on `(action, dst_prt)`, `(src_ip)`, `(proto)`, and `(timestamp)` in `create_table()`.
+- **Port/Service Name Resolution (`--services`):** Annotate port numbers via `getservbyport()`.
+- **Selectable Reports & Export Formats:** `--report <summary|scans|subnets|ports|icmp|invalid|outbound|all>`, `--format text|csv|json|html`, and `--blocklist` for `iptables`/`ipset`.
+- **Reuse `src/logparse.c` in `follow.c` & `import-syslog.c`:** Consolidate remaining duplicate `IPT: ` token parsing onto `parse_ipt_line()`.
 
-- **Database Indexes (`src/db_maintenance.c`):** Add secondary indexes on `(action, dst_prt)`, `(src_ip)`, `(proto)`, and `(timestamp)` in `create_table()` for faster analysis on large log tables.
-- **Port/Service Name Resolution:** Add optional `--services` flag using `getservbyport()` to display service names (e.g. `22/ssh`, `445/microsoft-ds`).
-- **Selectable Reports & Export Formats:**
-  - Add `--report <summary|scans|subnets|ports|icmp|invalid|outbound|all>` to run specific analyzer modules.
-  - Add `--format text|csv|json|html` and `--blocklist` output for direct use with `iptables`/`ipset`.
+---
 
-## Next Steps to Resume
+### B. Terminal-Mode Histograms (`-H` / `--histogram`)
 
-1. **Smoke-test against a live MySQL/MariaDB server:**
-   - Test `--create-db`, `--create-table`, `--dns-create-table`, `--list-tables`.
-   - Import `example/iptables-syslog-example.log` (`./ipta -c -i example/iptables-syslog-example.log`) and run `./ipta -a`, `./ipta -a -r`, and `./ipta --dns-dump`.
-   - Test `~/.ipta` multi-key config parsing (including `analyzer limit`, `db_*`, `dns_table`, `rdns`, `show-lo`).
-   - Run `./build/dns_cache-test`.
-2. **Start implementing Planned Improvements (Phase 1):**
-   - Add the zero-schema-change analyses to `src/analyze.c` and secondary indexes to `src/db_maintenance.c`.
-3. **Housekeeping:**
-   - Update `src/TODO` (`NI_MAXHOST` item is complete) and `manual/ipta.tex` (reflect root `./configure` + `Makefile` and new CLI options).
-   - Expose CLI flags for `dns_cache_clear_table()` / `dns_cache_delete_table()` if desired.
+- **CLI Switch:** Standalone action `-H`, `--histogram [metric]` honoring `--limit`, `--rdns`, `--no-lo`, `--no-accept`, and `--db-*`.
+  - Default (no argument): multi-chart summary (Actions, Most Denied Ports, Top Source IPs).
+  - Optional metric: `actions`, `ports`, `ips`, `subnets`, `proto`, `if`, and `hourly` (once syslog timestamps are imported, or via raw-file scan).
+- **Zero-Dependency Rendering (`src/histogram.c`):** Auto terminal width via `TIOCGWINSZ` (80-col fallback when piped), UTF-8 eighth-block bars (`█▉▊▋▌▍▎▏`) with ASCII `#` fallback (`--ascii`), optional `--log-scale`, and optional ANSI color (`NO_COLOR`-aware).
+
+---
+
+### C. Historic Proposals from Docs, Branches & Source Comments
+
+1. **Interactive Analysis Shell (`-ai`, `--analyze-interactive`):** (`manual/ipta.tex`) Interactive prompt for ad-hoc queries against the `ipta` database.
+2. **HTML Analyzer Output (`html-output` branch):** (`BRANCHES`) Emit analyzer reports as standalone HTML tables/documents.
+3. **Automatic DB Setup & Config Writer (`db-setup` branch, `--save-db` / `create_config()` / `save_db()` / `restore_db()`):** (`BRANCHES`, `manual/ipta.tex`) Write current CLI settings to `~/.ipta` and provide DB backup/restore helpers.
+4. **Drop All Tables (`-da`, `--delete-all-tables`):** (`manual/ipta.tex`) Drop all tables in the configured `ipta` database.
+5. **CLI Switches for DNS Cache Management & Infinite TTL:** (`manual/ipta.tex`, `src/dns_cache.c`) Expose `--dns-clear` (`dns_cache_clear_table()`) and `--dns-delete-table` (`dns_cache_delete_table()`), support `--ttl 0` ("never expire"), and report pruned row counts via `mysql_affected_rows()`.
+6. **Independent DNS Cache Database Connection Settings:** Allow overriding host/user/pass/db separately for the DNS cache (`--dns-host`, `--dns-db`, etc.).
+7. **Row Counts in `--list-tables`:** (`src/db_maintenance.c` comment) Display record counts next to each table name.
+8. **Optional Positional Table Name for `-ct` / `-dt`:** (`manual/ipta.tex`) Allow `--create-table [name]` and `--delete-table <table>`.
+9. **LaTeX Manual & TODO Updates:** Complete placeholder *"Database format"* and *"DNS Cache functions"* sections in `manual/ipta.tex`, document `-I`/`--interactive`, `./configure`, `install_prerequisites.sh`, and `make dist-bin`, and clear completed `NI_MAXHOST` from `src/TODO`.
+
+---
+
+## Suggested Next Steps
+
+1. Commit current `master` additions (`man/ipta.1`, `-I`/`--interactive` TUI, `make install` man+PDF, `make dist-bin`, `PROJECT.md`, `CHANGELOG.md`).
+2. Run live MySQL/MariaDB smoke tests (`--create-db`, `--create-table`, `--dns-create-table`, `-c -i example/iptables-syslog-example.log`, `-a`, `-a -r`, `--dns-dump`, `./build/dns_cache-test`).
+3. Implement next feature track: **Phase A1 analyses + DB indexes + `-H` / `--histogram`**, or **syslog timestamp parsing + historic CLI gaps**.
