@@ -106,6 +106,7 @@ install_apt() {
 		git
 		zlib1g-dev
 		libssl-dev
+		libncurses-dev
 	)
 
 	echo "Updating apt package index..."
@@ -153,6 +154,7 @@ install_dnf_yum() {
 		git
 		zlib-devel
 		openssl-devel
+		ncurses-devel
 	)
 
 	case "$DB_BACKEND" in
@@ -186,6 +188,7 @@ install_pacman() {
 		zlib
 		openssl
 		mariadb-libs
+		ncurses
 	)
 
 	if [ "$WITH_SERVER" -eq 1 ]; then
@@ -214,6 +217,7 @@ install_zypper() {
 		zlib-devel
 		libopenssl-devel
 		libmariadb-devel
+		ncurses-devel
 	)
 
 	if [ "$WITH_SERVER" -eq 1 ]; then

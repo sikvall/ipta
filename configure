@@ -9,11 +9,12 @@
 set -eu
 
 PACKAGE="ipta"
-VERSION="0.3.3"
+VERSION="0.3.4"
 
 # Standard GNU defaults
 PREFIX="/usr/local"
 BINDIR=""
+MANDIR=""
 DOCDIR=""
 CC="${CC:-}"
 CPPFLAGS="${CPPFLAGS:-}"
@@ -23,6 +24,7 @@ LIBS="${LIBS:-}"
 
 ENABLE_DEBUG="no"
 ENABLE_SANITIZERS="no"
+ENABLE_TUI="auto"
 MYSQL_CONFIG=""
 MYSQL_INCLUDES=""
 MYSQL_LIBS=""
@@ -38,11 +40,14 @@ Configuration options:
 Installation directories:
   --prefix=PREFIX             Install prefix [/usr/local]
   --bindir=DIR                User executables [PREFIX/bin]
+  --mandir=DIR                Man documentation [PREFIX/share/man]
   --docdir=DIR                Documentation root [PREFIX/share/doc/ipta]
 
 Build options:
   --enable-debug              Build with debug symbols (-g -O0)
   --enable-sanitizers         Enable AddressSanitizer and UBSan
+  --enable-tui                Require interactive ncursesw TUI support
+  --disable-tui               Disable interactive ncursesw TUI support
   --with-mysql-config=PATH    Path to mysql_config or mariadb_config
   --with-mysql-includes=DIR   Directory containing mysql.h
   --with-mysql-libs=DIR       Directory containing libmysqlclient
@@ -83,6 +88,9 @@ for arg in "$@"; do
 		--bindir=*)
 			BINDIR="${arg#*=}"
 			;;
+		--mandir=*)
+			MANDIR="${arg#*=}"
+			;;
 		--docdir=*)
 			DOCDIR="${arg#*=}"
 			;;
@@ -97,6 +105,12 @@ for arg in "$@"; do
 			;;
 		--disable-sanitizers)
 			ENABLE_SANITIZERS="no"
+			;;
+		--enable-tui)
+			ENABLE_TUI="yes"
+			;;
+		--disable-tui)
+			ENABLE_TUI="no"
 			;;
 		--with-mysql-config=*)
 			MYSQL_CONFIG="${arg#*=}"
@@ -129,6 +143,7 @@ for arg in "$@"; do
 done
 
 [ -n "$BINDIR" ] || BINDIR="$PREFIX/bin"
+[ -n "$MANDIR" ] || MANDIR="$PREFIX/share/man"
 [ -n "$DOCDIR" ] || DOCDIR="$PREFIX/share/doc/$PACKAGE"
 
 # Helper to find a command in PATH
@@ -264,6 +279,64 @@ else
 	die "failed to compile/link test program against MySQL/MariaDB client library"
 fi
 
+# 5b. Detect optional ncursesw support for interactive TUI (-I / --interactive)
+TUI_CFLAGS=""
+TUI_LDFLAGS=""
+TUI_ENABLED="no"
+
+if [ "$ENABLE_TUI" != "no" ]; then
+	printf "checking for ncursesw (interactive TUI)... "
+	NCURSESW_CFLAGS=""
+	NCURSESW_LDFLAGS=""
+	if command -v ncursesw6-config >/dev/null 2>&1; then
+		NCURSESW_CFLAGS="$(ncursesw6-config --cflags)"
+		NCURSESW_LDFLAGS="$(ncursesw6-config --libs)"
+	elif command -v pkg-config >/dev/null 2>&1 && pkg-config --exists ncursesw; then
+		NCURSESW_CFLAGS="$(pkg-config --cflags ncursesw)"
+		NCURSESW_LDFLAGS="$(pkg-config --libs ncursesw)"
+	elif [ -f /usr/include/ncursesw/ncurses.h ] || [ -f /usr/include/ncurses.h ]; then
+		NCURSESW_CFLAGS="-D_DEFAULT_SOURCE -D_XOPEN_SOURCE=600"
+		NCURSESW_LDFLAGS="-lncursesw"
+	fi
+
+	if [ -n "$NCURSESW_LDFLAGS" ]; then
+		cat >"$TMPDIR_CFG/tuitest.c" <<'EOF'
+#include <pthread.h>
+#if defined(__has_include)
+#  if __has_include(<ncursesw/ncurses.h>)
+#    include <ncursesw/ncurses.h>
+#  else
+#    include <ncurses.h>
+#  endif
+#else
+#  include <ncursesw/ncurses.h>
+#endif
+int main(void) {
+	(void)stdscr;
+	return 0;
+}
+EOF
+		# shellcheck disable=SC2086
+		if "$CC" $CPPFLAGS $CFLAGS $NCURSESW_CFLAGS "$TMPDIR_CFG/tuitest.c" $LDFLAGS $NCURSESW_LDFLAGS -pthread $LIBS -o "$TMPDIR_CFG/tuitest" >"$TMPDIR_CFG/tuitest.err" 2>&1; then
+			TUI_CFLAGS="-DHAVE_NCURSESW $NCURSESW_CFLAGS"
+			TUI_LDFLAGS="$NCURSESW_LDFLAGS -pthread"
+			TUI_ENABLED="yes"
+			echo "yes ($NCURSESW_LDFLAGS)"
+		else
+			echo "no"
+			if [ "$ENABLE_TUI" = "yes" ]; then
+				cat "$TMPDIR_CFG/tuitest.err" >&2
+				die "ncursesw test failed (--enable-tui requested). Install libncurses-dev / ncurses-devel."
+			fi
+		fi
+	else
+		echo "no"
+		if [ "$ENABLE_TUI" = "yes" ]; then
+			die "ncursesw development files not found (--enable-tui requested). Install libncurses-dev / ncurses-devel."
+		fi
+	fi
+fi
+
 # 6. Write config.mk
 printf "creating config.mk... "
 cat >config.mk <<EOF
@@ -274,6 +347,7 @@ PACKAGE        := $PACKAGE
 VERSION        := $VERSION
 PREFIX         := $PREFIX
 BINDIR         := $BINDIR
+MANDIR         := $MANDIR
 DOCDIR         := $DOCDIR
 
 CC             := $CC
@@ -288,6 +362,8 @@ LIBS           := $LIBS
 
 MYSQL_CFLAGS   := $MYSQL_CFLAGS
 MYSQL_LDFLAGS  := $MYSQL_LDFLAGS
+TUI_CFLAGS     := $TUI_CFLAGS
+TUI_LDFLAGS    := $TUI_LDFLAGS
 EOF
 echo "done"
 
@@ -298,8 +374,10 @@ Configuration summary for $PACKAGE $VERSION:
   CFLAGS:          $CFLAGS
   MySQL CFLAGS:    $MYSQL_CFLAGS
   MySQL LDFLAGS:   $MYSQL_LDFLAGS
+  Interactive TUI: $TUI_ENABLED
   Install prefix:  $PREFIX
   Binary dir:      $BINDIR
+  Man dir:         $MANDIR
   Debug mode:      $ENABLE_DEBUG
   Sanitizers:      $ENABLE_SANITIZERS
 

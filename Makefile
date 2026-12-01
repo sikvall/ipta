@@ -27,9 +27,10 @@
 
 # Fallback defaults if make is invoked without ./configure
 PACKAGE       ?= ipta
-VERSION       ?= 0.3.3
+VERSION       ?= 0.3.4
 PREFIX        ?= /usr/local
 BINDIR        ?= $(PREFIX)/bin
+MANDIR        ?= $(PREFIX)/share/man
 DOCDIR        ?= $(PREFIX)/share/doc/$(PACKAGE)
 DESTDIR       ?=
 
@@ -44,13 +45,21 @@ LDFLAGS       ?=
 LIBS          ?=
 MYSQL_CFLAGS  ?= $(shell mysql_config --cflags 2>/dev/null || echo -I/usr/include/mysql)
 MYSQL_LDFLAGS ?= $(shell mysql_config --libs 2>/dev/null || echo -lmysqlclient)
+TUI_CFLAGS    ?= $(shell ncursesw6-config --cflags >/dev/null 2>&1 && echo "-DHAVE_NCURSESW $$(ncursesw6-config --cflags)")
+TUI_LDFLAGS   ?= $(shell ncursesw6-config --libs >/dev/null 2>&1 && echo "$$(ncursesw6-config --libs) -pthread")
 
 # Directories and targets
 SRCDIR        := src
 BUILDDIR      := build
+MANDIR_SRC    := man
 MANUALDIR     := manual
 
 TARGET        := $(PACKAGE)
+MANPAGE       := $(MANDIR_SRC)/$(PACKAGE).1
+MANUAL_PDF    := $(MANUALDIR)/$(PACKAGE).pdf
+HOST_OS       := $(shell uname -s | tr '[:upper:]' '[:lower:]')
+HOST_ARCH     := $(shell uname -m)
+BIN_DIST_NAME := $(PACKAGE)-$(VERSION)-$(HOST_OS)-$(HOST_ARCH)
 DNS_TEST_BIN  := $(BUILDDIR)/dns_cache-test
 CFG_TEST_BIN  := $(BUILDDIR)/cfg2-test
 TEST_BINS     := $(DNS_TEST_BIN) $(CFG_TEST_BIN)
@@ -65,7 +74,9 @@ SRCS := \
 	$(SRCDIR)/follow.c \
 	$(SRCDIR)/cfg2.c \
 	$(SRCDIR)/dns_cache.c \
-	$(SRCDIR)/libfuncs.c
+	$(SRCDIR)/libfuncs.c \
+	$(SRCDIR)/logparse.c \
+	$(SRCDIR)/tui.c
 
 OBJS := $(patsubst $(SRCDIR)/%.c,$(BUILDDIR)/%.o,$(SRCS))
 
@@ -80,12 +91,12 @@ CFG_TEST_OBJS := \
 
 DEPS := $(OBJS:.o=.d) $(BUILDDIR)/dns_cache-test.d $(BUILDDIR)/cfg2-test.d
 
-ALL_CPPFLAGS := -I$(SRCDIR) $(MYSQL_CFLAGS) $(CPPFLAGS)
+ALL_CPPFLAGS := -I$(SRCDIR) $(MYSQL_CFLAGS) $(TUI_CFLAGS) $(CPPFLAGS)
 ALL_CFLAGS   := $(CFLAGS) -MMD -MP
 ALL_LDFLAGS  := $(LDFLAGS)
-ALL_LDLIBS   := $(MYSQL_LDFLAGS) $(LIBS)
+ALL_LDLIBS   := $(MYSQL_LDFLAGS) $(TUI_LDFLAGS) $(LIBS)
 
-.PHONY: all debug tests check manual docs install install-strip uninstall strip clean distclean dist help
+.PHONY: all debug tests check manual docs install install-strip uninstall strip clean distclean dist dist-bin bindist help
 
 all: $(TARGET)
 
@@ -124,17 +135,26 @@ manual docs:
 	fi
 	$(MAKE) -C $(MANUALDIR) all
 
+$(MANUAL_PDF):
+	$(MAKE) manual
+
 strip: $(TARGET)
 	$(STRIP) $(TARGET)
 
-install: $(TARGET)
+install: $(TARGET) $(MANPAGE) $(MANUAL_PDF)
 	$(INSTALL) -d "$(DESTDIR)$(BINDIR)"
 	$(INSTALL) -m 755 $(TARGET) "$(DESTDIR)$(BINDIR)/$(TARGET)"
+	$(INSTALL) -d "$(DESTDIR)$(MANDIR)/man1"
+	$(INSTALL) -m 644 $(MANPAGE) "$(DESTDIR)$(MANDIR)/man1/$(PACKAGE).1"
+	$(INSTALL) -d "$(DESTDIR)$(DOCDIR)"
+	$(INSTALL) -m 644 $(MANUAL_PDF) "$(DESTDIR)$(DOCDIR)/$(PACKAGE).pdf"
 
 install-strip: strip install
 
 uninstall:
 	rm -f "$(DESTDIR)$(BINDIR)/$(TARGET)"
+	rm -f "$(DESTDIR)$(MANDIR)/man1/$(PACKAGE).1"
+	rm -f "$(DESTDIR)$(DOCDIR)/$(PACKAGE).pdf"
 
 clean:
 	rm -rf $(BUILDDIR) $(TARGET) $(SRCDIR)/*~ *~
@@ -153,6 +173,61 @@ dist:
 	fi; \
 	echo "Created $$tar_name"
 
+bindist: dist-bin
+
+dist-bin: $(TARGET) $(MANPAGE) $(MANUAL_PDF)
+	@stage_root="$(BUILDDIR)/dist-bin"; \
+	pkg_dir="$$stage_root/$(BIN_DIST_NAME)"; \
+	tar_name="$(BIN_DIST_NAME).tar.gz"; \
+	rm -rf "$$stage_root"; \
+	$(INSTALL) -d "$$pkg_dir/bin" "$$pkg_dir/share/man/man1" "$$pkg_dir/share/doc/$(PACKAGE)"; \
+	$(INSTALL) -m 755 $(TARGET) "$$pkg_dir/bin/$(TARGET)"; \
+	$(STRIP) "$$pkg_dir/bin/$(TARGET)" 2>/dev/null || true; \
+	$(INSTALL) -m 644 $(MANPAGE) "$$pkg_dir/share/man/man1/$(PACKAGE).1"; \
+	$(INSTALL) -m 644 $(MANUAL_PDF) "$$pkg_dir/share/doc/$(PACKAGE)/$(PACKAGE).pdf"; \
+	$(INSTALL) -m 644 LICENSE "$$pkg_dir/share/doc/$(PACKAGE)/LICENSE"; \
+	$(INSTALL) -m 644 README "$$pkg_dir/share/doc/$(PACKAGE)/README"; \
+	printf '%s\n' \
+		'#!/bin/sh' \
+		'# Deploy $(PACKAGE) $(VERSION) binary distribution on target machine' \
+		'set -eu' \
+		'PREFIX="/usr/local"' \
+		'DESTDIR="$${DESTDIR:-}"' \
+		'UNINSTALL=0' \
+		'for arg in "$$@"; do' \
+		'  case "$$arg" in' \
+		'    --prefix=*) PREFIX="$${arg#*=}" ;;' \
+		'    --uninstall) UNINSTALL=1 ;;' \
+		'    -h|--help)' \
+		'      echo "Usage: ./install.sh [--prefix=/usr/local] [--uninstall]"' \
+		'      echo "Supports DESTDIR=/path for staged deployments."' \
+		'      exit 0 ;;' \
+		'    *) echo "Unknown option: $$arg" >&2; exit 1 ;;' \
+		'  esac' \
+		'done' \
+		'SCRIPT_DIR="$$(CDPATH= cd -- "$$(dirname -- "$$0")" && pwd)"' \
+		'if [ "$$UNINSTALL" -eq 1 ]; then' \
+		'  rm -f "$${DESTDIR}$${PREFIX}/bin/$(TARGET)"' \
+		'  rm -f "$${DESTDIR}$${PREFIX}/share/man/man1/$(PACKAGE).1"' \
+		'  rm -f "$${DESTDIR}$${PREFIX}/share/doc/$(PACKAGE)/$(PACKAGE).pdf"' \
+		'  rm -f "$${DESTDIR}$${PREFIX}/share/doc/$(PACKAGE)/LICENSE"' \
+		'  rm -f "$${DESTDIR}$${PREFIX}/share/doc/$(PACKAGE)/README"' \
+		'  echo "Uninstalled $(PACKAGE) from $${DESTDIR}$${PREFIX}"' \
+		'  exit 0' \
+		'fi' \
+		'install -d "$${DESTDIR}$${PREFIX}/bin" "$${DESTDIR}$${PREFIX}/share/man/man1" "$${DESTDIR}$${PREFIX}/share/doc/$(PACKAGE)"' \
+		'install -m 755 "$$SCRIPT_DIR/bin/$(TARGET)" "$${DESTDIR}$${PREFIX}/bin/$(TARGET)"' \
+		'install -m 644 "$$SCRIPT_DIR/share/man/man1/$(PACKAGE).1" "$${DESTDIR}$${PREFIX}/share/man/man1/$(PACKAGE).1"' \
+		'install -m 644 "$$SCRIPT_DIR/share/doc/$(PACKAGE)/$(PACKAGE).pdf" "$${DESTDIR}$${PREFIX}/share/doc/$(PACKAGE)/$(PACKAGE).pdf"' \
+		'install -m 644 "$$SCRIPT_DIR/share/doc/$(PACKAGE)/LICENSE" "$${DESTDIR}$${PREFIX}/share/doc/$(PACKAGE)/LICENSE"' \
+		'install -m 644 "$$SCRIPT_DIR/share/doc/$(PACKAGE)/README" "$${DESTDIR}$${PREFIX}/share/doc/$(PACKAGE)/README"' \
+		'echo "Installed $(PACKAGE) $(VERSION) to $${DESTDIR}$${PREFIX}"' \
+		> "$$pkg_dir/install.sh"; \
+	chmod 755 "$$pkg_dir/install.sh"; \
+	tar -C "$$stage_root" -czf "$$tar_name" "$(BIN_DIST_NAME)"; \
+	rm -rf "$$stage_root"; \
+	echo "Created binary deployment tarball: $$tar_name"
+
 help:
 	@echo "Available targets:"
 	@echo "  all            Build $(TARGET) (default)"
@@ -161,12 +236,13 @@ help:
 	@echo "  check          Build and run non-DB CLI smoke checks"
 	@echo "  manual / docs  Build the LaTeX PDF manual"
 	@echo "  strip          Strip debug symbols from $(TARGET)"
-	@echo "  install        Install $(TARGET) to \$$(DESTDIR)\$$(BINDIR) ($(BINDIR))"
-	@echo "  install-strip  Strip and install $(TARGET)"
-	@echo "  uninstall      Remove installed $(TARGET)"
+	@echo "  install        Install binary, man page, and PDF manual ($(BINDIR), $(MANDIR)/man1, $(DOCDIR))"
+	@echo "  install-strip  Strip binary and install binary, man page, and PDF manual"
+	@echo "  uninstall      Remove installed binary, man page, and PDF manual"
 	@echo "  clean          Remove build directory and compiled binaries"
 	@echo "  distclean      Remove build outputs, config.mk, and manual temp files"
-	@echo "  dist           Create release tarball $(PACKAGE)-$(VERSION).tar.gz"
+	@echo "  dist           Create source release tarball $(PACKAGE)-$(VERSION).tar.gz"
+	@echo "  dist-bin       Create deployable binary tarball $(BIN_DIST_NAME).tar.gz (alias: bindist)"
 	@echo "  help           Show this help message"
 	@echo ""
 	@echo "Run './configure --help' to configure prefix, compiler, and MySQL paths."

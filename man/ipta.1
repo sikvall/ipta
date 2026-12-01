@@ -1,0 +1,501 @@
+.TH IPTA 1 "2026-12-02" "ipta 0.3.4" "User Commands"
+.SH NAME
+ipta \- iptables syslog traffic analyzer and real-time log follower
+.SH SYNOPSIS
+.B ipta
+.RI [ OPTIONS ]
+.IR ACTION \ ...
+.SH DESCRIPTION
+.B ipta
+(IP Tables Analyzer) parses Linux kernel
+.BR iptables (8)
+firewall log lines written via syslog, imports them into a MySQL/MariaDB
+database for statistical analysis, or displays them in real time.
+.PP
+Only syslog lines containing the standalone marker
+.RB \(lq "IPT: " \(rq
+are processed; all other lines are silently ignored.
+The word immediately following the marker is recorded as the packet action
+(for example
+.BR ACCEPT ,
+.BR DROP ,
+.BR INVALID ,
+or a custom label such as
+.BR CBLK ).
+.PP
+When reverse DNS resolution
+.RB ( \-r / \-\-rdns )
+is enabled,
+.B ipta
+caches lookup results in a dedicated database table to avoid repeated DNS
+queries across runs.
+.PP
+Settings are resolved in the following order of precedence (highest first):
+command-line options, the user configuration file
+.IR ~/.ipta ,
+and built-in defaults.
+.SH OPTIONS
+.SS Actions
+At least one action must be specified (unless using
+.BR \-\-help ,
+.BR \-v / \-\-version ,
+or
+.BR \-\-license ).
+Actions are executed in a safe, deterministic order regardless of their
+position on the command line (for example,
+.B \-c
+always runs before
+.BR \-i ,
+which runs before
+.BR \-a ).
+.TP
+.BI \-i\  file ,\ \-\-import\  file
+Import
+.B iptables
+syslog entries from
+.I file
+into the configured database table.
+Existing rows are preserved unless
+.B \-c
+is also supplied.
+.TP
+.BR \-a ,\  \-\-analyze
+Run the built-in traffic analysis reports against the database and print the
+results to standard output (denied traffic by source/port/action/protocol,
+ICMP statistics, most denied ports, invalid packet sources, interface
+statistics, and denied packets per port and action).
+.TP
+.BI \-f\  file ,\ \-\-follow\  file
+Seek to the end of
+.I file
+and display newly logged packets in real time as they are written.
+Does not modify the log table in the database (only reads/updates the DNS cache
+if
+.B \-\-rdns
+is enabled).
+.TP
+.BI \-I\  file ,\ \-\-interactive\  file
+Open a full-screen interactive
+.BR ncurses (3X)
+live dashboard for
+.IR file .
+Loads existing entries from
+.I file
+on startup and continuously updates top source IPs, targeted ports, port
+scanners, /24 subnets, action/protocol/interface breakdowns, a 60-second packet
+rate sparkline, and a live packet stream as new lines arrive (including across
+log rotations).
+See
+.B INTERACTIVE MODE
+below for keybindings.
+.TP
+.BI \-s\  file ,\ \-\-scan\  file
+Scan
+.I file
+from the beginning to end-of-file and display all matching packets in the same
+tabular format as
+.BR \-\-follow .
+.TP
+.BR \-c ,\  \-\-clear
+Delete all rows from the selected log table while keeping the table schema
+intact.
+.SS Database Options
+.TP
+.BI \-h\  host ,\ \-\-db\-host\  host
+Hostname or IP address of the MySQL/MariaDB server
+(default:
+.BR localhost ).
+Note that
+.B \-h
+selects the database host; use
+.B \-\-help
+for help.
+.TP
+.BI \-u\  user ,\ \-\-db\-user\  user
+Database username (default:
+.BR ipta ).
+.TP
+.BI \-p\  pass ,\ \-\-db\-pass\  pass
+Database password on the command line (default:
+.BR ipta ).
+Discouraged for security reasons because command-line arguments may be visible
+in the process list; prefer
+.B \-pi
+or
+.IR ~/.ipta .
+.TP
+.BR \-pi ,\  \-\-db\-pass\-i
+Prompt interactively for the database password with terminal echo disabled.
+.TP
+.BI \-d\  name ,\ \-\-db\-name\  name
+MySQL/MariaDB database name (default:
+.BR ipta ).
+.TP
+.BI \-t\  table ,\ \-\-db\-table\  table
+Log table name within the database (default:
+.BR logs ).
+.TP
+.BR \-cd ,\  \-\-create\-db
+Create the configured database and grant privileges on it to the configured
+user.
+Requires connecting with administrative database privileges.
+.TP
+.BR \-ct ,\  \-\-create\-table
+Create the log table with the schema expected by
+.BR ipta .
+.TP
+.BR \-dt ,\  \-\-delete\-table
+Drop the selected log table from the database.
+.TP
+.BR \-lt ,\  \-\-list\-tables
+List all tables in the selected database.
+.SS DNS Cache Options
+.TP
+.BI \-\-dns\-table\  table
+Table name used to cache reverse DNS lookups (default:
+.BR dns ).
+.TP
+.B \-\-dns\-create\-table
+Create the DNS cache table in the database.
+Must be run once before using
+.B \-\-rdns
+with caching.
+.TP
+.B \-\-dns\-dump
+Print all cached IP-to-hostname mappings from the DNS cache table, omitting
+negative-cache entries where the hostname equals the IP address.
+.TP
+.BR \-dp ,\  \-\-dns\-prune
+Delete DNS cache entries older than the configured TTL.
+.TP
+.BI \-\-ttl\  hours ,\ \-\-dns\-ttl\  hours
+Time-to-live in hours for cached DNS records (positive integer; default:
+.BR 336 ,
+i.e. 14 days).
+Applies to both reverse lookups and
+.BR \-\-dns\-prune .
+.SS Output and Filtering Options
+.TP
+.BR \-r ,\  \-\-rdns
+Perform reverse DNS lookups on IP addresses in
+.BR \-\-analyze ,
+.BR \-\-follow ,
+and
+.B \-\-scan
+modes, consulting and updating the DNS cache table.
+Long hostnames are left-truncated with a leading
+.RB \(lq * \(rq
+so the domain suffix remains visible.
+.TP
+.BI \-l\  num ,\ \-\-limit\  num ,\ \-\-lines\  num
+Maximum number of rows displayed per report section in
+.B \-\-analyze
+mode (valid range: 1\(en1000; default:
+.BR 10 ).
+.TP
+.BR \-\-no\-lo ,\  \-\-no\-local
+Exclude traffic involving the loopback interface
+.RB ( lo ).
+.TP
+.B \-\-no\-accept
+Exclude packets with action
+.B ACCEPT
+from output.
+.TP
+.BR \-C ,\  \-\-no\-count ,\  \-\-no\-counter
+Omit the packet counter column in
+.B \-\-follow
+and
+.B \-\-scan
+output.
+.TP
+.B \-\-no\-header
+Suppress the column headers normally printed every 20 lines in
+.B \-\-follow
+and
+.B \-\-scan
+modes.
+.SS Miscellaneous
+.TP
+.B \-\-help
+Display a complete summary of command-line options and exit.
+.TP
+.B \-\-usage
+Display brief usage instructions.
+.TP
+.BR \-v ,\  \-\-version
+Display version information and exit.
+.TP
+.BR \-\-license ,\  \-\-licence
+Display the software license and credits and exit.
+.SH INTERACTIVE MODE
+When started with
+.BR \-I\  file
+or
+.BR \-\-interactive\  file ,
+the following keys control the live dashboard:
+.TP
+.BR q ,\  Ctrl\-C
+Quit interactive mode and restore the terminal.
+.TP
+.BR p ,\  Space
+Pause or resume screen and counter updates.
+.TP
+.BR 1 ,\  2 ,\  3 ,\  4 ,\  Tab
+Switch between views:
+.B 1
+(Overview: Top IPs, Top Ports, Live Stream),
+.B 2
+(Port Scanners & /24 Subnets),
+.B 3
+(Actions, Protocols & Interfaces), and
+.B 4
+(Full-screen scrollable packet stream using
+.BR Up / Down / j / k / PgUp / PgDn / g / G ).
+.TP
+.B s
+Cycle Top Source IPs sort order (Denied hits, Total hits, Unique ports, Most recent).
+.TP
+.B r
+Toggle asynchronous background reverse DNS lookups.
+.TP
+.B a
+Toggle displaying
+.B ACCEPT
+packets (reloads the log file).
+.TP
+.B l
+Toggle filtering loopback
+.RB ( lo )
+traffic (reloads the log file).
+.TP
+.B c
+Clear all in-memory counters and the stream buffer while continuing to tail.
+.TP
+.B ?
+Toggle the in-screen keybinding help overlay.
+.SH CONFIGURATION FILE
+On startup,
+.B ipta
+reads optional default settings from
+.I ~/.ipta
+using simple
+.IB key " = " value
+lines.
+Blank lines and lines beginning with
+.RB \(lq # \(rq
+are ignored.
+Any setting in
+.I ~/.ipta
+can be overridden on the command line.
+.PP
+Supported keys:
+.TP
+.B db_host
+MySQL/MariaDB server hostname.
+.TP
+.B db_user
+Database username.
+.TP
+.B db_pass
+Database password.
+.TP
+.B db_name
+Database name.
+.TP
+.B db_table
+Log table name.
+.TP
+.B dns_table
+DNS cache table name.
+.TP
+.B rdns
+Set to
+.B yes
+to enable reverse DNS lookups by default, or
+.B no
+to disable.
+.TP
+.B show\-lo
+Set to
+.B no
+to hide loopback
+.RB ( lo )
+traffic by default, or
+.B yes
+to show it.
+.TP
+.B counter
+Set to
+.B no
+to hide the packet counter in follow/scan mode, or
+.B yes
+to show it.
+.TP
+.B header
+Set to
+.B no
+to suppress follow/scan column headers, or
+.B yes
+to show them.
+.TP
+.B analyzer limit
+Default maximum number of rows per analysis report (1\(en1000).
+.PP
+Example
+.I ~/.ipta
+file:
+.PP
+.RS
+.EX
+# Database settings
+db_host = localhost
+db_user = ipta
+db_pass = secret
+db_name = ipta
+db_table = logs
+dns_table = dns
+
+# Output defaults
+analyzer limit = 15
+rdns = yes
+show\-lo = no
+header = yes
+counter = yes
+.EE
+.RE
+.SH LOG FORMAT
+.B ipta
+expects
+.BR iptables (8)
+rules configured with the
+.B LOG
+target and a log prefix starting with
+.RB \(lq "IPT: " \(rq
+followed by a single action word, for example:
+.PP
+.RS
+.EX
+iptables \-N LOGDROP
+iptables \-A LOGDROP \-j LOG \-\-log\-prefix "IPT: DROP " \-\-log\-level 7
+iptables \-A LOGDROP \-j DROP
+.EE
+.RE
+.PP
+From each matching log line,
+.B ipta
+extracts the action token (or an explicit
+.B ACTION=
+field) along with
+.BR IN= ,
+.BR OUT= ,
+.BR MAC= ,
+.BR SRC= ,
+.BR DST= ,
+.BR PROTO= ,
+.BR SPT= ,
+and
+.BR DPT= .
+Unrecognized fields are ignored.
+.SH EXIT STATUS
+.TP
+.B 0
+Successful completion.
+.TP
+.B 10
+Warning condition (for example, no action was specified, an unknown option was
+encountered, or a required import filename was omitted).
+.TP
+.B 20
+Fatal error (database connection or query failure, invalid option value, file
+open failure, or memory allocation failure).
+.SH FILES
+.TP
+.I ~/.ipta
+Per-user configuration file for default database and output settings.
+.TP
+.I /var/log/iptables.log
+Conventional syslog destination for separated
+.B iptables
+firewall logs.
+.SH EXAMPLES
+Initialize the log and DNS cache tables in the database:
+.PP
+.RS
+.EX
+ipta \-\-create\-table \-\-dns\-create\-table
+.EE
+.RE
+.PP
+Clear existing log entries, import a syslog file, and run analysis with reverse
+DNS lookups limited to 20 rows per section:
+.PP
+.RS
+.EX
+ipta \-c \-i /var/log/iptables.log \-a \-r \-l 20
+.EE
+.RE
+.PP
+Watch denied non-loopback packets in real time with reverse DNS:
+.PP
+.RS
+.EX
+ipta \-f /var/log/iptables.log \-\-no\-lo \-\-no\-accept \-r
+.EE
+.RE
+.PP
+Launch the interactive live dashboard on an iptables log file:
+.PP
+.RS
+.EX
+ipta \-I /var/log/iptables.log \-\-no\-lo
+.EE
+.RE
+.PP
+Scan a rotated log file without headers or counters for piping into other tools:
+.PP
+.RS
+.EX
+ipta \-s /var/log/iptables.log.1 \-\-no\-header \-C | grep " 22 TCP"
+.EE
+.RE
+.PP
+Prune DNS cache entries older than 7 days (168 hours) and dump remaining cache:
+.PP
+.RS
+.EX
+ipta \-\-ttl 168 \-\-dns\-prune \-\-dns\-dump
+.EE
+.RE
+.SH NOTES
+When using
+.B \-\-follow
+over SSH or with
+.B \-\-rdns
+enabled, avoid logging established SSH (port 22) or outbound DNS (port 53)
+packets in
+.BR iptables (8);
+otherwise, displaying or resolving logged packets can generate new logged
+packets and create a logging loop.
+.SH BUGS
+Report bugs at
+.I https://github.com/sikvall/ipta
+or by email to
+.MT anders@sikvall.se
+Anders Sikvall
+.ME .
+.SH AUTHOR
+Written by Anders \(lqIchimusai\(rq Sikvall
+.MT anders@sikvall.se
+.ME .
+.SH LICENSE
+Distributed under a permissive MIT-style license.
+Run
+.B ipta \-\-license
+or consult the
+.I LICENSE
+file included with the source distribution for full terms.
+.SH SEE ALSO
+.BR iptables (8),
+.BR rsyslogd (8),
+.BR mysql (1)
