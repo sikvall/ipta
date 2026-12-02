@@ -79,13 +79,15 @@ Open a full-screen interactive
 .BR ncurses (3X)
 live dashboard for
 .IR file .
-Loads existing entries from
+Replays existing entries from
 .I file
-on startup and continuously updates top source IPs, targeted ports, port
-scanners, /24 subnets, action/protocol/interface breakdowns,
+on startup using each packet's syslog timestamp to immediately prime top source
+IPs, targeted ports, port scanners, /24 subnets, action/protocol/interface
+breakdowns,
 .BR top (1)-style
-1-, 5-, and 15-minute packet-per-second averages, a packet-rate sparkline, and
-a live packet stream as new lines arrive (including across log rotations).
+1-, 5-, and 15-minute packet-per-second averages, the packet-rate sparkline,
+and the packet stream, then continuously updates them as new lines arrive
+(including across log rotations).
 See
 .B INTERACTIVE MODE
 below for keybindings.

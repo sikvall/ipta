@@ -26,8 +26,10 @@
 #define LOGPARSE_H
 
 #include <stdint.h>
+#include <time.h>
 
 struct ipt_packet {
+	time_t timestamp;      /* Parsed Unix timestamp (0 if unavailable) */
 	char time_str[16];     /* HH:MM:SS from syslog line or wall clock */
 	char action[32];
 	char if_in[32];
@@ -43,7 +45,12 @@ struct ipt_packet {
 };
 
 /* Parse a single syslog line for an iptables "IPT: " record.
+ * ref_time is used as the reference clock for yearless syslog timestamps
+ * (RFC 3164) and fallback wall-clock formatting (0 uses time(NULL)).
  * Returns 1 if parsed successfully, 0 if the line is not an IPT record. */
+int parse_ipt_line_at(const char *line, struct ipt_packet *pkt, time_t ref_time);
+
+/* Convenience wrapper calling parse_ipt_line_at(line, pkt, time(NULL)). */
 int parse_ipt_line(const char *line, struct ipt_packet *pkt);
 
 #endif /* LOGPARSE_H */

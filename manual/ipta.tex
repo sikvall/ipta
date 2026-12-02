@@ -1348,8 +1348,10 @@ Start interactive mode with \texttt{-I} or \texttt{--interactive}:
 $ ipta -I /var/log/iptables.log
 \end{verbatim}
 
-On startup, \texttt{ipta} loads existing entries from the log file so
-tables are populated immediately, and then monitors the file with Linux
+On startup, \texttt{ipta} replays existing entries from the log file
+using each packet's syslog timestamp so all aggregate tables, IP
+recency, the 1-, 5-, and 15-minute packet-per-second averages, and the
+sparkline are primed immediately, and then monitors the file with Linux
 \texttt{inotify} and \texttt{poll()} for newly logged packets. If
 \texttt{logrotate} truncates or replaces the file, interactive mode
 automatically reopens it without interruption.

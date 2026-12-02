@@ -60,9 +60,10 @@ MANUAL_PDF    := $(MANUALDIR)/$(PACKAGE).pdf
 HOST_OS       := $(shell uname -s | tr '[:upper:]' '[:lower:]')
 HOST_ARCH     := $(shell uname -m)
 BIN_DIST_NAME := $(PACKAGE)-$(VERSION)-$(HOST_OS)-$(HOST_ARCH)
-DNS_TEST_BIN  := $(BUILDDIR)/dns_cache-test
-CFG_TEST_BIN  := $(BUILDDIR)/cfg2-test
-TEST_BINS     := $(DNS_TEST_BIN) $(CFG_TEST_BIN)
+DNS_TEST_BIN      := $(BUILDDIR)/dns_cache-test
+CFG_TEST_BIN      := $(BUILDDIR)/cfg2-test
+LOGPARSE_TEST_BIN := $(BUILDDIR)/logparse-test
+TEST_BINS         := $(DNS_TEST_BIN) $(CFG_TEST_BIN) $(LOGPARSE_TEST_BIN)
 
 SRCS := \
 	$(SRCDIR)/main.c \
@@ -89,7 +90,11 @@ CFG_TEST_OBJS := \
 	$(BUILDDIR)/cfg2-test.o \
 	$(BUILDDIR)/cfg2.o
 
-DEPS := $(OBJS:.o=.d) $(BUILDDIR)/dns_cache-test.d $(BUILDDIR)/cfg2-test.d
+LOGPARSE_TEST_OBJS := \
+	$(BUILDDIR)/logparse-test.o \
+	$(BUILDDIR)/logparse.o
+
+DEPS := $(OBJS:.o=.d) $(BUILDDIR)/dns_cache-test.d $(BUILDDIR)/cfg2-test.d $(BUILDDIR)/logparse-test.d
 
 ALL_CPPFLAGS := -I$(SRCDIR) $(MYSQL_CFLAGS) $(TUI_CFLAGS) $(CPPFLAGS)
 ALL_CFLAGS   := $(CFLAGS) -MMD -MP
@@ -111,6 +116,9 @@ $(DNS_TEST_BIN): $(DNS_TEST_OBJS) | $(BUILDDIR)
 $(CFG_TEST_BIN): $(CFG_TEST_OBJS) | $(BUILDDIR)
 	$(CC) $(ALL_CFLAGS) $(CFG_TEST_OBJS) -o $@ $(ALL_LDFLAGS)
 
+$(LOGPARSE_TEST_BIN): $(LOGPARSE_TEST_OBJS) | $(BUILDDIR)
+	$(CC) $(ALL_CFLAGS) $(LOGPARSE_TEST_OBJS) -o $@ $(ALL_LDFLAGS)
+
 $(BUILDDIR)/%.o: $(SRCDIR)/%.c | $(BUILDDIR)
 	$(CC) $(ALL_CPPFLAGS) $(ALL_CFLAGS) -c $< -o $@
 
@@ -121,6 +129,7 @@ debug:
 	$(MAKE) CFLAGS="-O0 -g -Wall -Wextra" all
 
 check: $(TARGET) $(TEST_BINS)
+	./$(LOGPARSE_TEST_BIN)
 	./$(TARGET) --version
 	./$(TARGET) --help >/dev/null
 	./$(TARGET) --usage >/dev/null

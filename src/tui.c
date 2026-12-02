@@ -517,7 +517,7 @@ static void record_subnet(struct tui_state *st, uint32_t ip, int is_denied, int 
 }
 
 static void record_ip(struct tui_state *st, const struct ipt_packet *pkt,
-		      int is_denied, time_t now)
+		      int is_denied, time_t pkt_time)
 {
 	uint32_t ip = pkt->src_ip_u32;
 	uint32_t idx;
@@ -542,7 +542,7 @@ static void record_ip(struct tui_state *st, const struct ipt_packet *pkt,
 				e->unique_ports = 1;
 			}
 			snprintf(e->last_action, sizeof(e->last_action), "%s", pkt->action);
-			e->last_seen = now;
+			e->last_seen = pkt_time;
 			st->ip_count++;
 			record_subnet(st, ip, is_denied, 1);
 			return;
@@ -551,8 +551,10 @@ static void record_ip(struct tui_state *st, const struct ipt_packet *pkt,
 			e->total_hits++;
 			if (is_denied)
 				e->denied_hits++;
-			snprintf(e->last_action, sizeof(e->last_action), "%s", pkt->action);
-			e->last_seen = now;
+			if (pkt_time >= e->last_seen) {
+				snprintf(e->last_action, sizeof(e->last_action), "%s", pkt->action);
+				e->last_seen = pkt_time;
+			}
 			if (pkt->dst_port > 0 && !e->ports_capped) {
 				uint16_t dp = (uint16_t)pkt->dst_port;
 				unsigned int k;
@@ -627,11 +629,12 @@ static void record_port(struct tui_state *st, const struct ipt_packet *pkt)
 	}
 }
 
-static void ingest_packet(struct tui_state *st, const struct ipt_packet *pkt, int is_live)
+static void ingest_packet(struct tui_state *st, const struct ipt_packet *pkt,
+			  int is_live, time_t now)
 {
 	int is_accept;
 	int is_denied;
-	time_t now;
+	time_t pkt_time;
 	const char *iface;
 
 	if (st->filter_no_lo &&
@@ -643,7 +646,7 @@ static void ingest_packet(struct tui_state *st, const struct ipt_packet *pkt, in
 		return;
 
 	is_denied = !is_accept;
-	now = time(NULL);
+	pkt_time = (pkt->timestamp > 0) ? pkt->timestamp : now;
 
 	st->total_packets++;
 	if (is_accept) {
@@ -660,16 +663,19 @@ static void ingest_packet(struct tui_state *st, const struct ipt_packet *pkt, in
 			st->other_denied_packets++;
 	}
 
-	if (is_live) {
-		int slot = (int)(now % RATE_WINDOW_SECS);
-		if (st->rate_secs[slot] != now) {
-			st->rate_secs[slot] = now;
-			st->rate_counts[slot] = 0;
+	if (pkt->timestamp > 0 || is_live) {
+		int slot = (int)(pkt_time % RATE_WINDOW_SECS);
+		if (slot < 0)
+			slot += RATE_WINDOW_SECS;
+		if (st->rate_secs[slot] == pkt_time) {
+			st->rate_counts[slot]++;
+		} else if (pkt_time > st->rate_secs[slot]) {
+			st->rate_secs[slot] = pkt_time;
+			st->rate_counts[slot] = 1;
 		}
-		st->rate_counts[slot]++;
 	}
 
-	record_ip(st, pkt, is_denied, now);
+	record_ip(st, pkt, is_denied, pkt_time);
 	if (is_denied || !st->filter_no_accept)
 		record_port(st, pkt);
 
@@ -728,14 +734,16 @@ static int drain_logfile(struct tui_state *st, int is_live)
 	size_t cap = 0;
 	ssize_t nread;
 	int count = 0;
+	time_t now;
 	struct ipt_packet pkt;
 
 	if (!st->logfile)
 		return 0;
 
+	now = time(NULL);
 	while ((nread = getline(&line, &cap, st->logfile)) != -1) {
-		if (parse_ipt_line(line, &pkt)) {
-			ingest_packet(st, &pkt, is_live);
+		if (parse_ipt_line_at(line, &pkt, now)) {
+			ingest_packet(st, &pkt, is_live, now);
 			count++;
 		}
 	}
@@ -1778,7 +1786,7 @@ int tui_run(const char *filename, struct ipta_flags *flags, struct ipta_db_info 
 		goto cleanup;
 	}
 
-	/* Load existing entries so static or rotated logs populate immediately */
+	/* Replay existing log entries using their timestamps to prime all counters and rate averages */
 	drain_logfile(st, 0);
 	setup_inotify(st);
 
