@@ -4,6 +4,24 @@ All notable changes to `ipta` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- **Full syslog timestamp parsing (`src/logparse.h`, `src/logparse.c`):**
+  - Added `time_t timestamp` to `struct ipt_packet` and `parse_ipt_line_at(line, pkt, ref_time)`.
+  - Parses timestamps from ISO-8601 / RFC 3339 / RFC 5424 (including `<PRI>1`, fractional seconds, `Z`, and `+/-HH[:MM]` offsets), traditional RFC 3164 BSD syslog (with New Year rollover handling), `dmesg -T` (`[Wed Dec  2 23:01:59 2026]`), and bare `HH:MM:SS` prefixes; leaves `timestamp = 0` when no wall-clock timestamp is present.
+- **`logparse` unit tests (`src/logparse-test.c`):** Added unit test binary covering ISO-8601/RFC 5424, RFC 3164, New Year rollover, `dmesg -T`, un-timestamped monotonic lines, and non-IPT lines, wired into `make tests` and `make check`.
+
+### Changed
+- **Interactive mode 1-, 5-, and 15-minute packet-rate counters (`src/tui.c`):**
+  - Replaced the 5-second recent rate with `top(1)`-style 1-, 5-, and 15-minute `pkt/s avg` counters backed by a 900-second sliding ring buffer.
+  - Startup and `a`/`l` filter reloads now replay the full log file using each packet's parsed syslog timestamp to immediately prime the 1-, 5-, and 15-minute `pkt/s avg` counters, the packet-rate sparkline, and IP `last_seen` recency (`SORT_RECENT`), preventing out-of-order entries from clobbering newer slots.
+  - Updated header and footer bars to high-contrast bright white on deep navy blue (`COLOR_PAIR(CP_HEADER) | A_BOLD`).
+- **Documentation (`man/ipta.1`, `manual/ipta.tex`, `manual/ipta.pdf`, `README`, `PROJECT.md`):**
+  - Expanded and updated the LaTeX manual and rebuilt `manual/ipta.pdf`.
+  - Documented the 1/5/15-minute `pkt/s avg` counters and timestamp-based startup priming in `man/ipta.1` and `manual/ipta.tex`.
+  - Updated `README` to reflect the top-level `./configure` + `make` build, `ncursesw` interactive mode, and current directory layout.
+
 ## [v0.3.4] - 2026-12-02
 
 ### Added

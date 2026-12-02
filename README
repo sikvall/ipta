@@ -7,48 +7,58 @@ The Uberquick summary
 First of all what do we find in the different directories in this
 package?
 
-src/	 This contains the source code. 
+src/     This contains the source code.
 
-manual/	 This contains the manual as LaTeX to be built
+man/     This contains the Unix man page (ipta.1).
 
-example/ This contains example file of logger output and explanation
+manual/  This contains the manual as LaTeX to be built (ipta.pdf).
 
-To make the source enter the src and type "make all"
-To make the manual enter the manual dir and type "make"
+example/ This contains example file of logger output and explanation.
 
-You need to have libmysql-dev and a latex system installed, see later
-in this make file how to install them or consult the full manual for
-more useful hints and tips.
+To configure and build from the project root:
+
+$ ./configure
+$ make
+$ make check
+
+To rebuild the PDF manual (requires TeX Live / pdflatex):
+
+$ make manual
 
 -+ Dependencies +-
 
-ipta relies on iptables and syslog to perform the logging. It then
-relies on mysql as the database engine to to the analysis and reports
-you want.
+ipta relies on iptables and syslog to perform the logging. It uses
+MySQL or MariaDB for database-backed imports and reports (-i, -a), and
+optionally libncursesw for the full-screen interactive dashboard
+(-I / --interactive <logfile>, which runs directly in memory without
+requiring a database).
 
 ======================================================================
 Onto the actual stuff
 ======================================================================
 
 
-1. COMPILING THE BINARIES FROM SOUCE
-------------------------------------
+1. COMPILING THE BINARIES FROM SOURCE
+-------------------------------------
 
-To compile this you need to first install the mysql libraries and
-header files. On Ubuntu this is simply done by:
+Install the build prerequisites (compiler toolchain, MySQL/MariaDB
+client development headers, and ncursesw development headers). On
+Debian/Ubuntu:
 
-$ sudo apt-get install libmysqlclient-dev
+$ sudo apt-get install build-essential libmysqlclient-dev libncurses-dev
 
-After that you should be able to make the source code into the binary
-you need by simply issuing the following:
+Or run the bundled cross-distro helper script:
 
-$ make all
+$ sudo ./install_prerequisites.sh
 
-To install on the current system you should do
+Then configure, build, and install:
 
+$ ./configure
+$ make
 $ sudo make install
 
-This will install the binary properly.
+This installs the ipta binary, the ipta(1) man page, and the PDF manual.
+To create a deployable binary tarball, run `make dist-bin`.
 
 2. CREATING DEFAULT DATABASE
 ----------------------------

@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-02  
 **Repository:** `/home/anders/dev/ipta`  
-**Branch:** `master` (tagged `v0.3.4`, version `Release-V0.3.4`)
+**Branch:** `master` (version `Release-V0.3.4`, post-`v0.3.4` updates on `master`)
 
 ## Overview
 
@@ -31,12 +31,16 @@ All 29 bugs identified across `src/` were resolved:
 - **Changelog (`CHANGELOG.md`):** Documented full release and development history.
 
 ### 3. Interactive `ncursesw` Live Dashboard (`-I` / `--interactive <file>`)
-- **Shared Log Parser (`src/logparse.h`, `src/logparse.c`):** Non-destructive `parse_ipt_line()` extracting syslog timestamp (`HH:MM:SS`), action, interfaces, MAC, IPv4 addresses, protocol, and ports.
+- **Shared Log Parser (`src/logparse.h`, `src/logparse.c`, `src/logparse-test.c`):**
+  - Non-destructive `parse_ipt_line()` / `parse_ipt_line_at()` extracting `time_t timestamp`, `HH:MM:SS` display string, action, interfaces, MAC, IPv4 addresses, protocol, and ports.
+  - Parses ISO-8601 / RFC 3339 / RFC 5424 (including `<PRI>1`, fractional seconds, `Z`, and `+/-HH[:MM]` offsets), RFC 3164 BSD syslog (with New Year rollover handling), `dmesg -T` (`[Wed Dec  2 23:01:59 2026]`), and bare `HH:MM:SS` prefixes.
+  - Unit-tested via `build/logparse-test` in `make tests` / `make check`.
 - **Interactive Dashboard (`src/tui.c`):**
-  - Pre-loads existing entries and live-tails via `poll()` + Linux `inotify` (~250 ms refresh), seamlessly handling `logrotate` (inode change or file truncation).
-  - Bounded open-addressed in-memory hash tables (IPs, targeted ports, `/24` subnets, actions, protocols, interfaces) + 512-packet ring buffer + 60-second sliding rate sparkline (`▁▂▃▄▅▆▇█`).
+  - Reads the full log file directly in memory on startup (does not require or query MySQL), replaying existing entries using each packet's parsed syslog timestamp to immediately prime aggregate tables, `SORT_RECENT` IP recency, `top(1)`-style 1-, 5-, and 15-minute `pkt/s avg` counters, and the packet-rate sparkline (and recomputing them accurately on `a`/`l` filter reloads).
+  - Live-tails via `poll()` + Linux `inotify` (~250 ms refresh), seamlessly handling `logrotate` (inode change or file truncation).
+  - Bounded open-addressed in-memory hash tables (IPs, targeted ports, `/24` subnets, actions, protocols, interfaces) + 512-packet ring buffer + 900-second per-second rate ring buffer powering 1m/5m/15m `pkt/s avg` and the sparkline (`▁▂▃▄▅▆▇█`).
   - 4 interactive views (`1`–`4` / `Tab`): Overview (Top IPs + Top Ports + Stream), Port Scanners & `/24` Subnets, Actions/Protocols/Interfaces Breakdown, and Full-Screen scrollable Stream (`Up`/`Down`/`j`/`k`/`PgUp`/`PgDn`/`g`/`G`).
-  - UTF-8 eighth-block bars (`█▉▊▋▌▍▎▏`) with automatic ASCII `#` fallback, semantic colors (`NO_COLOR`-aware), narrow-terminal stacking (`< 96` cols), `KEY_RESIZE`, and signal-safe `endwin()`.
+  - UTF-8 eighth-block bars (`█▉▊▋▌▍▎▏`) with automatic ASCII `#` fallback, high-contrast bright-white-on-navy header/footer bars, semantic action colors (`NO_COLOR`-aware), narrow-terminal stacking (`< 96` cols), `KEY_RESIZE`, and signal-safe `endwin()`.
   - Non-blocking background `pthread` reverse DNS resolver (`r`), live filters (`a` accept, `l` loopback), sort cycling (`s`), pause (`p`/`Space`), reset (`c`), and help overlay (`?`).
   - Graceful fallback error message when compiled with `--disable-tui`.
 
@@ -44,9 +48,9 @@ All 29 bugs identified across `src/` were resolved:
 
 - **Done:**
   - Full ASan+UBSan unit/CLI suite against mock MySQL (0 warnings, 0 leaks).
-  - Real `libmysqlclient` + `ncursesw` build under `-Wall -Wextra -Werror` (both `--enable-tui` with ASan/UBSan and `--disable-tui` fallback).
-  - Real pseudo-TTY test of `./ipta -I <file>` verifying live `inotify` append, simulated `logrotate` inode switch, all 4 views, scrolling, pause, help overlay, clear, and clean exit with 0 ASan/UBSan/LeakSanitizer findings.
-  - `groff -man -Tutf8 -ww -z man/ipta.1` and `man --warnings -l man/ipta.1`: 0 warnings.
+  - Real `libmysqlclient` + `ncursesw` build under `-Wall -Wextra` (0 warnings), including `make check` (`build/logparse-test` + CLI smoke checks).
+  - Real pseudo-TTY tests of `./ipta -I <file>` verifying timestamp-primed 1m/5m/15m `pkt/s avg` and totals on startup, live `inotify` append, simulated `logrotate` inode switch, all 4 views, scrolling, pause, help overlay, clear, and clean exit.
+  - `groff -man -Tutf8 -ww -z man/ipta.1` and `man --warnings -l man/ipta.1`: 0 warnings; LaTeX manual (`manual/ipta.tex` → `manual/ipta.pdf`) updated and rebuilt.
   - Staged `DESTDIR` `make install`/`uninstall` (binary + man page + PDF) and `make dist-bin` tarball unpack + `./install.sh` deploy/uninstall verified end-to-end.
 - **Not Yet Done:**
   - Live-database smoke tests (`--create-db`, `--create-table`, `--import`, `--analyze`, `--dns-*`, `build/dns_cache-test`) against a running MySQL/MariaDB server.
@@ -99,12 +103,12 @@ All 29 bugs identified across `src/` were resolved:
 6. **Independent DNS Cache Database Connection Settings:** Allow overriding host/user/pass/db separately for the DNS cache (`--dns-host`, `--dns-db`, etc.).
 7. **Row Counts in `--list-tables`:** (`src/db_maintenance.c` comment) Display record counts next to each table name.
 8. **Optional Positional Table Name for `-ct` / `-dt`:** (`manual/ipta.tex`) Allow `--create-table [name]` and `--delete-table <table>`.
-9. **LaTeX Manual & TODO Updates:** Complete placeholder *"Database format"* and *"DNS Cache functions"* sections in `manual/ipta.tex`, document `-I`/`--interactive`, `./configure`, `install_prerequisites.sh`, and `make dist-bin`, and clear completed `NI_MAXHOST` from `src/TODO`.
+9. **LaTeX Manual & TODO Cleanup:** Clear completed `NI_MAXHOST` entry from `src/TODO` and review any remaining placeholder sections in `manual/ipta.tex`.
 
 ---
 
 ## Suggested Next Steps
 
-1. Commit current `master` additions (`man/ipta.1`, `-I`/`--interactive` TUI, `make install` man+PDF, `make dist-bin`, `PROJECT.md`, `CHANGELOG.md`).
+1. Commit remaining untracked/updated files (`src/logparse-test.c`, `manual/ipta.pdf`, `PROJECT.md`, `CHANGELOG.md`, `README`).
 2. Run live MySQL/MariaDB smoke tests (`--create-db`, `--create-table`, `--dns-create-table`, `-c -i example/iptables-syslog-example.log`, `-a`, `-a -r`, `--dns-dump`, `./build/dns_cache-test`).
-3. Implement next feature track: **Phase A1 analyses + DB indexes + `-H` / `--histogram`**, or **syslog timestamp parsing + historic CLI gaps**.
+3. Implement next feature track: **Phase A1 analyses + DB indexes + `-H` / `--histogram`**, or **reuse `parse_ipt_line_at()` in `import-syslog.c` for real DB timestamps + historic CLI gaps**.
