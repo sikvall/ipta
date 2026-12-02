@@ -83,7 +83,8 @@ int tui_run(const char *filename, struct ipta_flags *flags, struct ipta_db_info 
 #define SUBNET_MAX_ENTRIES 8192
 #define SMALL_TABLE_CAP    64
 #define STREAM_CAP         512
-#define RATE_WINDOW_SECS   60
+#define RATE_WINDOW_SECS   900
+#define SPARK_MAX_WIDTH    60
 #define SEEN_PORTS_CAP     32
 #define SEEN_SRCS_CAP      32
 #define RDNS_QUEUE_CAP     512
@@ -948,14 +949,14 @@ static void draw_sparkline(int y, int x, int width, const struct tui_state *st, 
 		"\xe2\x96\x85", "\xe2\x96\x86", "\xe2\x96\x87", "\xe2\x96\x88"
 	};
 	static const char sparks_ascii[] = " .:-=+*#";
-	uint32_t vals[RATE_WINDOW_SECS];
+	uint32_t vals[SPARK_MAX_WIDTH];
 	uint32_t max_v = 1;
 	int i;
 
 	if (width <= 0)
 		return;
-	if (width > RATE_WINDOW_SECS)
-		width = RATE_WINDOW_SECS;
+	if (width > SPARK_MAX_WIDTH)
+		width = SPARK_MAX_WIDTH;
 
 	for (i = 0; i < width; i++) {
 		time_t sec = now - (width - 1 - i);
@@ -978,20 +979,32 @@ static void draw_sparkline(int y, int x, int width, const struct tui_state *st, 
 	}
 }
 
-static double compute_recent_rate(const struct tui_state *st, time_t now)
+/* Compute top-style average packets/s over 1m (60s), 5m (300s), and 15m (900s). */
+static void compute_rate_averages(const struct tui_state *st, time_t now,
+				  double *avg1, double *avg5, double *avg15)
 {
-	unsigned long sum = 0;
+	unsigned long sum1 = 0;
+	unsigned long sum5 = 0;
+	unsigned long sum15 = 0;
 	int i;
 
-	for (i = 0; i < 5; i++) {
+	for (i = 0; i < RATE_WINDOW_SECS; i++) {
 		time_t sec = now - i;
 		int slot = (int)(sec % RATE_WINDOW_SECS);
 		if (slot < 0)
 			slot += RATE_WINDOW_SECS;
-		if (st->rate_secs[slot] == sec)
-			sum += st->rate_counts[slot];
+		if (st->rate_secs[slot] == sec) {
+			uint32_t c = st->rate_counts[slot];
+			if (i < 60)
+				sum1 += c;
+			if (i < 300)
+				sum5 += c;
+			sum15 += c;
+		}
 	}
-	return (double)sum / 5.0;
+	*avg1 = (double)sum1 / 60.0;
+	*avg5 = (double)sum5 / 300.0;
+	*avg15 = (double)sum15 / 900.0;
 }
 
 static void format_host_trimmed(const char *src, char *dst, size_t dst_size, int max_cols)
@@ -1427,9 +1440,11 @@ static void draw_screen(struct tui_state *st)
 	int rows, cols;
 	time_t now = time(NULL);
 	long uptime = (long)(now - st->start_time);
-	double rate = compute_recent_rate(st, now);
+	double avg1 = 0.0, avg5 = 0.0, avg15 = 0.0;
 	const char *view_names[5] = { "", "1:Overview", "2:Scanners", "3:Breakdown", "4:Stream" };
 	const char *sort_names[SORT_MODE_COUNT] = { "Denied", "Total", "Ports", "Recent" };
+
+	compute_rate_averages(st, now, &avg1, &avg5, &avg15);
 
 	getmaxyx(stdscr, rows, cols);
 	erase();
@@ -1440,38 +1455,63 @@ static void draw_screen(struct tui_state *st)
 		return;
 	}
 
-	/* Row 0: Header bar */
+	/* Row 0: High-contrast Header bar with top-style 1m, 5m, 15m pkt/s averages */
 	if (st->use_color)
 		attron(COLOR_PAIR(CP_HEADER) | A_BOLD);
 	else
-		attron(A_REVERSE);
+		attron(A_REVERSE | A_BOLD);
 
 	mvhline(0, 0, ' ', cols);
-	mvprintw(0, 1, "ipta 0.3.4 [%s]  %s", view_names[st->view], st->filename);
 
-	char right_info[64];
-	snprintf(right_info, sizeof(right_info), "Up %02ld:%02ld:%02ld  %5.1f pkt/s",
-		 uptime / 3600, (uptime % 3600) / 60, uptime % 60, rate);
-	int spark_w = (cols >= 105) ? 16 : 0;
-	int right_x = cols - (int)strlen(right_info) - (spark_w ? spark_w + 2 : 1);
-	if (right_x > 25) {
+	char left_prefix[48];
+	snprintf(left_prefix, sizeof(left_prefix), "ipta 0.3.4 [%s] ", view_names[st->view]);
+
+	char right_info[96];
+	if (cols >= 104) {
+		snprintf(right_info, sizeof(right_info),
+			 "up %02ld:%02ld:%02ld  pkt/s avg: %.2f, %.2f, %.2f",
+			 uptime / 3600, (uptime % 3600) / 60, uptime % 60,
+			 avg1, avg5, avg15);
+	} else {
+		snprintf(right_info, sizeof(right_info),
+			 "up %02ld:%02ld:%02ld  pkt/s: %.2f, %.2f, %.2f",
+			 uptime / 3600, (uptime % 3600) / 60, uptime % 60,
+			 avg1, avg5, avg15);
+	}
+
+	int spark_w = (cols >= 124) ? 14 : 0;
+	int right_total_w = (int)strlen(right_info) + (spark_w ? spark_w + 1 : 0);
+	int right_x = cols - right_total_w - 1;
+	int left_prefix_w = (int)strlen(left_prefix);
+
+	mvprintw(0, 1, "%s", left_prefix);
+	if (right_x > left_prefix_w + 4) {
+		int avail_fname = right_x - (1 + left_prefix_w) - 2;
+		if (avail_fname > 4) {
+			char trimmed_fn[256];
+			format_host_trimmed(st->filename, trimmed_fn, sizeof(trimmed_fn), avail_fname);
+			mvprintw(0, 1 + left_prefix_w, "%s", trimmed_fn);
+		}
 		mvprintw(0, right_x, "%s", right_info);
 		if (spark_w > 0)
 			draw_sparkline(0, cols - spark_w - 1, spark_w, st, now);
+	} else if (right_x >= 1) {
+		mvprintw(0, right_x, "%s", right_info);
 	}
+
 	if (st->use_color)
 		attroff(COLOR_PAIR(CP_HEADER) | A_BOLD);
 	else
-		attroff(A_REVERSE);
+		attroff(A_REVERSE | A_BOLD);
 
 	if (st->paused) {
 		if (st->use_color)
-			attron(COLOR_PAIR(CP_PAUSED) | A_BOLD);
+			attron(COLOR_PAIR(CP_PAUSED));
 		else
 			attron(A_REVERSE | A_BOLD);
 		mvprintw(0, cols / 2 - 4, " PAUSED ");
 		if (st->use_color)
-			attroff(COLOR_PAIR(CP_PAUSED) | A_BOLD);
+			attroff(COLOR_PAIR(CP_PAUSED));
 		else
 			attroff(A_REVERSE | A_BOLD);
 	}
@@ -1562,11 +1602,11 @@ static void draw_screen(struct tui_state *st)
 			draw_stream_pane(st, body_y + top_h, 0, bot_h, cols, 0);
 	}
 
-	/* Footer bar */
+	/* Footer bar (high-contrast bright white on dark navy blue) */
 	if (st->use_color)
-		attron(COLOR_PAIR(CP_HEADER));
+		attron(COLOR_PAIR(CP_HEADER) | A_BOLD);
 	else
-		attron(A_REVERSE);
+		attron(A_REVERSE | A_BOLD);
 	mvhline(rows - 1, 0, ' ', cols);
 	mvprintw(rows - 1, 1,
 		 "[q]Quit [p]%s [r]rDNS:%s [a]Accept:%s [l]lo:%s [s]%s [1-4]View [c]Clear [?]Help",
@@ -1576,9 +1616,9 @@ static void draw_screen(struct tui_state *st)
 		 st->filter_no_lo ? "OFF" : "ON",
 		 sort_names[st->sort_mode]);
 	if (st->use_color)
-		attroff(COLOR_PAIR(CP_HEADER));
+		attroff(COLOR_PAIR(CP_HEADER) | A_BOLD);
 	else
-		attroff(A_REVERSE);
+		attroff(A_REVERSE | A_BOLD);
 
 	if (st->show_help)
 		draw_help_overlay(rows, cols, st->use_color);
@@ -1766,9 +1806,16 @@ int tui_run(const char *filename, struct ipta_flags *flags, struct ipta_db_info 
 	curs_set(0);
 
 	if (has_colors() && !getenv("NO_COLOR")) {
+		short hdr_fg;
+		short hdr_bg;
+
 		start_color();
 		use_default_colors();
-		init_pair(CP_HEADER, COLOR_BLACK, COLOR_CYAN);
+		/* Use bright white (#FFFFFF, color 15) on deep navy blue (color 18 / COLOR_BLUE)
+		 * so header & footer bars stay crisp and high-contrast across terminal themes. */
+		hdr_fg = (COLORS >= 16) ? 15 : COLOR_WHITE;
+		hdr_bg = (COLORS >= 256) ? 18 : COLOR_BLUE;
+		init_pair(CP_HEADER, hdr_fg, hdr_bg);
 		init_pair(CP_BORDER, COLOR_CYAN, -1);
 		init_pair(CP_DROP, COLOR_RED, -1);
 		init_pair(CP_INVALID, COLOR_MAGENTA, -1);
